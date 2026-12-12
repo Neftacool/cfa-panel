@@ -231,6 +231,53 @@ test('páginas de cada ronda: los bloques cubren el PDF en orden', () => {
   assert.strictEqual(a[0], 1); assert.strictEqual(b[1], pg); assert(b[0] === a[1] || b[0] === a[1] + 1);
   assert.strictEqual(d.run(`pageRange('f-lm4-s1', 0, 30)`), null);
 });
+test('mocks: LM y LOS solo al estudiar; la sesión de LMs no cambia el % ni toca un mock a medias', () => {
+  const d = device(fakeGitHub());
+  d.run(`openPick('c')`); assert.strictEqual(d.run(`pr.pick`), null);           // área protegida
+  assert(!d.run(`examsView()`).includes('data-pickarea="c"'));
+  d.run(`startMock('c', 'examen'); renderRun()`);
+  assert(!/LM\d/.test(d.els.app.innerHTML.split('class="meter"')[0].split('qhead')[1]));
+  answer(d, 50); d.run(`finish('ask')`);
+  const pct = d.run(`lastMock('c').pct`);
+  d.run(`startMock('c', 'examen'); choose(1); saveForLater()`);
+  d.run(`openPick('c'); pr.pick.n = 10; pr.pick.mode = 'examen'; startLms()`);
+  answer(d, 10, false); d.run(`finish('ask')`);
+  assert.strictEqual(d.run(`lastMock('c').pct`), pct);
+  assert.strictEqual(d.run(`practice.exams[practice.exams.length - 1].kind`), 'lms');
+  assert.strictEqual(d.run(`log['c-mock'].score`), 100);
+  assert.strictEqual(d.run(`saved.title`), 'Mock Corp Fin');
+  d.run(`openPick('c'); startLms(); renderRun()`);
+  assert(/LM\d/.test(d.els.app.innerHTML));
+});
+test('errores de mock: tarjeta mañana al repasar, 3 días si aciertas y máximo la mitad del día', () => {
+  const d = device(fakeGitHub());
+  d.run(`done['q-mock'] = true; startRetry([MOCKS.q.questions[0].id], 'x', 'mocks')`);
+  d.run(`choose((question(run.ids[0]).ans + 1) % 3)`);
+  const id = d.run(`run.ids[0]`);
+  assert.strictEqual(d.run(`cardState.s['${id}'].due`), '2026-12-13');
+  d.run(`startRetry(['${id}'], 'x', 'mocks'); choose(question(run.ids[0]).ans)`);
+  assert.strictEqual(d.run(`cardState.s['${id}'].due`), '2026-12-15');
+  d.run(`MOCKS.q.questions.slice(0, 30).forEach(q => { cardState.s[q.id] = {b:-1, f:1, due:'2026-12-13'}; })`);
+  d.run(`cardState.s = cardState.s; AREA_KEYS.forEach(a => { done[a + '-lm1-p'] = true; })`);
+  const s = [...d.run(`buildSession('2026-12-13')`)];
+  assert.strictEqual(s.filter(x => d.run(`MOCKQ.has('${x}')`)).length, 10);
+  assert(s.length <= 20);
+  assert.strictEqual([...d.run(`buildSession('2027-01-30')`)].filter(x => d.run(`MOCKQ.has('${x}')`)).length, 5);
+  d.run(`delete done['q-mock']`);
+  assert.strictEqual([...d.run(`buildSession('2026-12-13')`)].filter(x => d.run(`MOCKQ.has('${x}')`)).length, 0);
+});
+test('reloj flotante: fuera de Hoy, no en exámenes; reiniciar deja la misma ronda en pausa', () => {
+  const d = device(fakeGitHub());
+  d.els.viewer = {hidden:true};
+  d.run(`drawFloat()`); assert.strictEqual(d.run(`$('float').hidden`), true);
+  d.run(`startRound(); ui.page = 'material'; drawFloat()`);
+  assert.strictEqual(d.run(`$('float').hidden`), false);
+  const parts = d.run(`JSON.stringify(pomo.parts)`);
+  d.advance(600); d.run(`tick(); pomoReset()`);
+  assert.deepStrictEqual([d.run(`pomo.left`), d.run(`!!pomo.timer`), d.run(`JSON.stringify(pomo.parts)`)], [3000, false, parts]);
+  d.run(`startMock('c', 'examen'); drawFloat()`);
+  assert.strictEqual(d.run(`$('float').hidden`), true);
+});
 test('unión: conserva las marcas de ambos y respeta las quitadas', () => {
   const d = device(fakeGitHub());
   const out = d.run(`mergeDoc('progress', {done:{a:true, b:true}}, {done:{a:true, b:true, m:true}}, {done:{a:true, t:true}})`);

@@ -278,14 +278,14 @@ async function openForm(k){
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts allow-modals');   // sin acceso a la clave
   frame.title = formName(k); frame.srcdoc = have.text;
-  box.appendChild(frame); box.hidden = false; document.body.classList.add('viewing');
+  box.appendChild(frame); box.hidden = false; document.body.classList.add('viewing'); drawFloat();
 }
 function closeForm(){ closeSlides(); $('viewer').hidden = true; $('viewer').innerHTML = ''; document.body.classList.remove('viewing'); ui.form = null; }
 
 /* ---------- navegación ---------- */
-const PAGES = {hoy:pageToday, practicar:() => pagePractice(), avance:pageProgress, plan:pagePlan, material:pageMaterial};
+const PAGES = {hoy:pageToday, practicar:() => pagePractice(), mocks:() => pageMocks(), avance:pageProgress, plan:pagePlan, material:pageMaterial};
 function render(){
-  if (ui.page === 'practicar' && run) return renderRun();
+  if (run && ui.page === run.page){ renderRun(); return drawFloat(); }
   const name = s => s.parentNode.id || s.textContent;
   const open = [...document.querySelectorAll('#app details[open] > summary')].map(name);
   $('app').innerHTML = PAGES[ui.page]();
@@ -293,7 +293,8 @@ function render(){
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === ui.page));
   if (ui.page === 'avance') renderChart();
   if (ui.page === 'hoy') drawPomo();
-  if (ui.page === 'practicar') typeset($('app'));
+  if (ui.page === 'practicar' || ui.page === 'mocks') typeset($('app'));
+  drawFloat();
 }
 function go(page){ ui.page = page; if (location.hash !== '#' + page) history.pushState(null, '', '#' + page); render(); window.scrollTo(0, 0); }
 
@@ -305,14 +306,16 @@ function openTask(k, range){
   if (a.type === 'form'){ if (a.forms.length > 1){ go('material'); toast('Abre: ' + a.forms.map(formName).join(' y ')); } else { go('material'); openForm(a.forms[0]); } }
   else if (a.type === 'slides'){ go('material'); if (a.lm) openSlides(a.area, partOf(a.area, a.lm), range); const el = $('slides-' + (a.area || weakest(a.weak))); if (el){ el.open = true; el.scrollIntoView(); } }
   else if (a.type === 'dominio'){ go('avance'); $('dominio').scrollIntoView(); }
-  else {
-    go('practicar');
+  else if (['mock', 'parcial', 'revision'].includes(a.type)){
+    go('mocks');
     if (a.type === 'mock') offerMock(a.area);
     else if (a.type === 'parcial') offerParcial(a.n);
-    else if (a.type === 'cards') showCards();
+    else showReview(a);
+  } else {
+    go('practicar');
+    if (a.type === 'cards') showCards();
     else if (a.type === 'ritmo') startRitmo(k);
     else if (a.type === 'errores') startErrors(k);
-    else if (a.type === 'revision') showReview(a);
     else if (a.type === 'tema'){
       const areas = a.weak !== undefined ? (a.weak ? [weakest(a.weak)] : weakAreas().slice(0, 2)) : a.areas.length ? a.areas : AREA_KEYS;
       startTopic(areas, a.n, a.lm, k);
@@ -359,6 +362,21 @@ function drawClock(){
   document.title = pomo.phase === 'ask' ? '⏰ ¿Terminaste?' : pomo.timer ? `${pomoClock()} · ${pomo.phase === 'rest' ? 'Descanso' : 'Foco'}` : 'Panel CFA';
   const el = $('pomoTime');
   if (el) el.textContent = pomoClock();
+  const f = $('floatTime');
+  if (f) f.textContent = pomoClock();
+}
+/* El reloj en marcha acompaña en todas las páginas; en Hoy ya está la tarjeta, y un examen con reloj lleva el suyo */
+function drawFloat(){
+  const box = $('float');
+  if (!box) return;
+  const exam = run && !run.over && run.limit && MOCK_KINDS.includes(run.kind);
+  box.hidden = pomo.phase === 'idle' || !!exam || (ui.page === 'hoy' && $('viewer').hidden);
+  if (box.hidden){ box.innerHTML = ''; return; }
+  const btn = (act, label, name, cls = 'ctl') => `<button class="${cls}" data-act="${act}" aria-label="${name}">${label}</button>`;
+  const icon = pomo.phase === 'ask' ? '⏰' : pomo.phase === 'rest' ? '☕' : '🎯';
+  box.innerHTML = `<button class="time" data-act="goHoy" aria-label="Ir a Hoy">${icon} <b id="floatTime">${pomoClock()}</b></button>${
+    pomo.phase === 'ask' ? btn('roundDone', 'Hecha ✓', 'Hecha', 'ask') + btn('roundMiss', 'Me faltó', 'Me faltó', 'ask')
+      : btn('pomo', pomo.timer ? '⏸' : '▶', pomo.timer ? 'Pausar' : 'Seguir')}${btn('pomoReset', '↺', 'Reiniciar la ronda')}`;
 }
 function drawPomo(){
   const el = $('pomo');
@@ -374,6 +392,7 @@ function drawPomo(){
       <div class="row">${buttons}${pomo.phase === 'idle' ? '' : btn('pomoReset', 'Reiniciar')}${focus ? `<span class="muted small">hoy: ${Math.round(focus)} min</span>` : ''}</div>`;
   }
   drawClock();
+  drawFloat();
 }
 function stopTimer(){ if (pomo.timer){ clearInterval(pomo.timer); pomo.timer = null; } }
 function runTimer(){
@@ -428,7 +447,13 @@ function finishRound(finished){
   render();
 }
 function skipRest(){ stopTimer(); Object.assign(pomo, {phase:'idle', left:FOCUS, parts:null}); savePomo(); render(); }
-function pomoReset(){ creditFocus(); skipRest(); }
+/* Reiniciar: la misma ronda (o el descanso) vuelve a su inicio, en pausa */
+function pomoReset(){
+  if (pomo.phase === 'idle' || !confirm(pomo.phase === 'rest' ? '¿Volver a 10:00 el descanso?' : '¿Volver a 50:00 esta ronda?')) return;
+  creditFocus(); stopTimer();
+  Object.assign(pomo, pomo.phase === 'rest' ? {left:REST} : {phase:'focus', left:FOCUS, credited:0});
+  savePomo(); render();
+}
 /* El reloj sigue donde iba después de recargar */
 function loadPomo(){
   let v = null;
@@ -445,12 +470,12 @@ function loadPomo(){
 }
 
 /* ---------- eventos ---------- */
-const ACTS = {pomo:pomoToggle, pomoReset, roundDone:() => finishRound(true), roundMiss:() => finishRound(false), skipRest, logout:() => logout(), closeForm:() => { closeForm(); render(); }, prevSlide:() => turnSlide(-1), nextSlide:() => turnSlide(1), resume:() => { go('practicar'); resumeExam(); }};
+const ACTS = {pomo:pomoToggle, fullDeck:() => setFull(!document.body.classList.contains('full')), goHoy:() => { closeForm(); run = null; pr.pick = null; go('hoy'); }, pomoReset, roundDone:() => finishRound(true), roundMiss:() => finishRound(false), skipRest, logout:() => logout(), closeForm:() => { closeForm(); render(); }, prevSlide:() => turnSlide(-1), nextSlide:() => turnSlide(1), resume:() => resumeExam()};
 function onClick(e){
   const b = e.target.closest('button, [data-nav]');
   if (!b) return;
   const d = b.dataset;
-  if (d.nav){ closeForm(); run = null; go(d.nav); }
+  if (d.nav){ closeForm(); run = null; pr.pick = null; go(d.nav); }
   else if (d.go) go(d.go);
   else if (d.act && ACTS[d.act]) ACTS[d.act]();
   else if (d.open) openTask(d.open, d.at === undefined ? null : pageRange(d.open, Number(d.at), Number(d.min)));

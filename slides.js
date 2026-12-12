@@ -35,10 +35,10 @@ let deck = null;   // {file, doc, page, url, job}
 async function openSlides(a, part, range){
   closeForm();
   const file = slideFile(a, part), mine = deck = {file, page:1}, box = $('viewer');
-  box.innerHTML = `<div class="viewer-bar"><b>${esc(AREA_BY_K[a].short)} · ${esc(part.lm)}</b><span><button class="btn ${deckDone(a, part) ? 'done' : ''}" id="deckMark" data-mark="${a}" data-part="${AREA_BY_K[a].parts.indexOf(part)}">${markLabel(a, part)}</button> <a class="btn" id="deckPdf" target="_blank" rel="noopener" hidden>PDF</a> <button class="btn" data-act="closeForm">Cerrar ✕</button></span></div>
+  box.innerHTML = `<div class="viewer-bar"><b>${esc(AREA_BY_K[a].short)} · ${esc(part.lm)}</b><span><button class="btn ${deckDone(a, part) ? 'done' : ''}" id="deckMark" data-mark="${a}" data-part="${AREA_BY_K[a].parts.indexOf(part)}">${markLabel(a, part)}</button> <button class="btn" data-act="fullDeck" aria-label="Pantalla completa">⛶</button> <a class="btn" id="deckPdf" target="_blank" rel="noopener" hidden>PDF</a> <button class="btn" data-act="closeForm">Cerrar ✕</button></span></div>
     <div class="deck" id="deck"><p class="muted">Abriendo…</p></div>
     <div class="deck-bar"><button class="btn" data-act="prevSlide" aria-label="Anterior">‹</button><label><input id="deckPage" type="number" min="1" inputmode="numeric" aria-label="Página"> <span id="deckTotal"></span></label><button class="btn primary" data-act="nextSlide" aria-label="Siguiente">›</button></div>`;
-  box.hidden = false; document.body.classList.add('viewing');
+  box.hidden = false; document.body.classList.add('viewing'); drawFloat();
   try {
     const [pdfjs, blob] = await Promise.all([import(PDFJS + 'pdf.min.mjs'), slidePdf(file)]);
     pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
@@ -80,17 +80,37 @@ async function showSlide(n){
   box.replaceChildren(sheet);
 }
 const turnSlide = by => { if (deck && deck.doc && deck.page + by >= 1 && deck.page + by <= deck.doc.numPages) return showSlide(deck.page + by); };
+/* Solo la slide. El iPhone no deja ocultar el navegador: ahí se quitan las barras del panel */
+function setFull(on){
+  const cl = document.body.classList, root = document.documentElement;
+  cl.toggle('full', on); cl.remove('controls');
+  try {
+    if (on && root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen().catch(() => {});
+    if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  } catch (e) {}
+  if (deck && deck.doc) setTimeout(() => { if (deck) showSlide(deck.page); }, 60);
+}
+/* En pantalla completa: los lados pasan de página y el centro muestra u oculta los botones */
+function tapDeck(e){
+  if (!document.body.classList.contains('full') || !e.target.closest('#deck') || e.target.closest('a')) return;
+  if (window.visualViewport && visualViewport.scale > 1.05) return;
+  const x = e.clientX / window.innerWidth;
+  if (x < .3) turnSlide(-1); else if (x > .7) turnSlide(1); else document.body.classList.toggle('controls');
+}
 function closeSlides(){
+  if (document.body.classList.contains('full')) setFull(false);
   if (!deck) return;
   if (deck.doc) deck.doc.destroy();
   if (deck.url) URL.revokeObjectURL(deck.url);
   deck = null;
 }
 function startSlides(){
+  document.addEventListener('click', tapDeck);
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('full')) setFull(false); });
   document.addEventListener('keydown', e => {
     if (!deck || e.target.tagName === 'INPUT') return;
     const by = {ArrowRight:1, PageDown:1, ' ':1, ArrowLeft:-1, PageUp:-1}[e.key];
-    if (by){ e.preventDefault(); turnSlide(by); } else if (e.key === 'Escape') ACTS.closeForm();
+    if (by){ e.preventDefault(); turnSlide(by); } else if (e.key === 'Escape'){ if (document.body.classList.contains('full')) setFull(false); else ACTS.closeForm(); }
   });
   let x0 = null, y0 = 0;
   const zoomed = () => window.visualViewport && visualViewport.scale > 1.05;   // con zoom, el dedo mueve la slide

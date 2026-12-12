@@ -27,7 +27,7 @@ h2{font-size:15px;font-weight:800;letter-spacing:-.2px;margin-bottom:10px}
 .top-nav{display:none;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:4px}
 .top-nav button{border:0;background:none;color:var(--muted);font-size:12.5px;font-weight:700;padding:7px 12px;border-radius:9px;white-space:nowrap}
 .top-nav button.on{background:var(--accent);color:#fff}
-.tabbar{position:fixed;z-index:30;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);background:rgba(255,255,255,.97);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+.tabbar{position:fixed;z-index:30;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(6,1fr);background:rgba(255,255,255,.97);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
 .tabbar button{border:0;background:none;display:flex;flex-direction:column;align-items:center;font-size:10.5px;font-weight:700;color:var(--muted);padding:5px 0;border-radius:12px}
 .tabbar i{font-style:normal;font-size:18px;line-height:1.3}
 .tabbar button.on{color:var(--accent);background:var(--soft)}
@@ -180,3 +180,29 @@ html:has(body.viewing),body.viewing{overscroll-behavior:none}   /* deslizar camb
 .deck-item.done .chip{border-color:var(--green);background:var(--green-bg);color:var(--green)}
 #toast{position:fixed;z-index:50;left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom));max-width:520px;margin:0 auto;background:var(--accent);color:#fff;border-radius:14px;padding:11px 15px;font-size:13px;box-shadow:0 10px 28px rgba(0,0,0,.2)}
 #toast .btn{color:var(--accent);margin:0 0 0 8px}
+.lm-row{display:flex;width:100%;gap:10px;justify-content:space-between;align-items:center;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:9px 12px;margin-top:6px;font-size:13px}
+.lm-row.on{border-color:var(--accent);background:var(--soft)} .lm-row small{white-space:nowrap;color:var(--muted)}
+#float{position:fixed;z-index:45;right:10px;bottom:calc(76px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:4px;background:var(--accent);color:#fff;border-radius:30px;padding:5px 8px;box-shadow:0 8px 22px rgba(0,0,0,.28)}
+#float[hidden]{display:none}
+#float button{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:20px;min-width:36px;height:36px;padding:0 10px;font-size:13px;font-weight:700}
+#float .time{background:none;font-size:15px;font-variant-numeric:tabular-nums}
+@media (min-width:760px){#float{bottom:16px}}
+body.viewing #float{top:calc(58px + env(safe-area-inset-top));bottom:auto}
+/* Pantalla completa: la slide ocupa todo y las barras salen encima al tocar el centro */
+body.full #viewer{flex-direction:column;padding:0;background:#000}
+body.full #viewer .deck{background:#000}
+body.full #viewer .viewer-bar,body.full #viewer .deck-bar{display:none}
+body.full.controls #viewer .viewer-bar,body.full.controls #viewer .deck-bar{display:flex;flex-direction:row;width:auto;position:absolute;left:0;right:0;z-index:2;background:rgba(255,255,255,.96);font-size:13px}
+body.full.controls #viewer .viewer-bar{top:0;padding:calc(6px + env(safe-area-inset-top)) 14px 6px}
+body.full.controls #viewer .viewer-bar span{flex-direction:row}
+body.full.controls #viewer .deck-bar{bottom:0;padding:8px 14px calc(8px + env(safe-area-inset-bottom))}
+body.full.controls #viewer .deck-bar .btn{height:auto;width:84px}
+body.full.controls #viewer .viewer-bar .btn{width:auto;padding-inline:10px}
+body.full #float{top:auto;bottom:calc(8px + env(safe-area-inset-bottom));opacity:.6;padding:2px 6px}
+body.full.controls #float{opacity:1;bottom:calc(72px + env(safe-area-inset-bottom))}
+body.full:not(.controls) #float .ctl{display:none}
+/* El aviso no tapa el reloj; acostado, el reloj no tapa las barras laterales del visor */
+#float:not([hidden]) ~ #toast{bottom:calc(134px + env(safe-area-inset-bottom))}
+@media (max-height:480px) and (orientation:landscape){
+  body.viewing:not(.full) #float{top:auto;bottom:8px;right:auto;left:calc(88px + env(safe-area-inset-left))}
+}
