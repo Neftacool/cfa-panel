@@ -1,0 +1,397 @@
+/* Practicar: tarjetas del día, ejercicios por tema, ritmo, Mock Exams y parciales. */
+'use strict';
+const CARDS = window.CARD_DATA, MOCKS = window.MOCK_DATA;   // MOCKS: {k de área: {modules, questions}}
+const SEC_PER_Q = 90, LETTERS = ['A', 'B', 'C'];
+const cardById = new Map(CARDS.map(c => [c.id, c]));
+const MOCKQ = new Map();
+AREA_KEYS.forEach(a => MOCKS[a].questions.forEach(q => MOCKQ.set(q.id, Object.assign({area:a, mock:true}, q))));
+const exercise = c => ({id:c.id, area:c.a, lm:c.lm, los:c.h, q:c.q, opts:c.o, ans:c.c, exp:c.e});
+function question(id){ return MOCKQ.get(id) || (cardById.has(id) && cardById.get(id).t === 'm' ? exercise(cardById.get(id)) : null); }
+
+const pr = {tab:'tarjetas', area:'q', lm:0, n:10};
+let run = null;          // sesión abierta (mock, parcial, tema, ritmo o repaso de errores)
+let ticker = null;
+
+const money = h => h.replace(/&#36;/g, '<span class="usd">&#36;</span>');
+function typeset(el){
+  if (window.renderMathInElement) renderMathInElement(el, {delimiters:[{left:'$$', right:'$$', display:true}, {left:'$', right:'$', display:false}], ignoredClasses:['usd'], throwOnError:false});
+}
+function shuffle(a){ for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const clockText = s => `${Math.floor(s / 60)}:${pad(s % 60)}`;
+
+/* ---------- protección de mocks y parciales ---------- */
+const mockDone = a => !!done[a + '-mock'];
+const PARCIALES = {1:{areas:['q', 'e', 'c', 'f'], each:15}, 2:{areas:['eq', 'fi', 'p'], each:20}, 3:{areas:['d', 'a', 'et'], each:20}};
+const locked = n => PARCIALES[n].areas.filter(a => !mockDone(a));
+function parcialIds(n){
+  if (locked(n).length) return [];
+  const p = PARCIALES[n];
+  return p.areas.flatMap(a => shuffle(MOCKS[a].questions.map(q => q.id)).slice(0, p.each));
+}
+/* El segundo intento de Quant tiene su propia tarea */
+function mockTask(a, today){
+  const second = TASK.get(a + '-mock2');
+  return second && done[a + '-mock'] && today >= second.date ? second.k : a + '-mock';
+}
+
+/* ---------- tarjetas (20 al día) ---------- */
+const INTERVALS = [3, 7, 14, 30], MOCK_DAYS = ['2027-01-30', '2027-02-06', '2027-02-13', '2027-02-20'];
+const unlocked = c => c.lm ? !!done[`${c.a}-lm${c.lm}-p`] : Object.keys(done).some(k => new RegExp(`^${c.a}-lm\\d+-p$`).test(k));
+function buildSession(today){
+  if (today === '2027-02-23') return [];
+  const size = MOCK_DAYS.includes(today) ? 10 : 20, st = cardState.s;
+  const due = CARDS.filter(c => st[c.id] && st[c.id].due <= today)      // incluye los errores de «Por tema»
+    .sort((x, y) => (st[y.id].f || 0) - (st[x.id].f || 0) || st[x.id].due.localeCompare(st[y.id].due)).slice(0, size);
+  const skipNew = cardState.last && cardState.last.date === shift(today, -1) && cardState.last.acc < 0.5;
+  const picked = due.slice();
+  if (!skipNew && picked.length < size){
+    const weak = new Set(Object.keys(log).filter(k => /-lm\d+-p$/.test(k) && log[k].score < 70));
+    const hot = c => weak.has(`${c.a}-lm${c.lm}-p`) || (c.a === 'q' && (c.lm === 10 || c.lm === 6));
+    const rank = c => (weak.has(`${c.a}-lm${c.lm}-p`) ? 200 : hot(c) ? 100 : 0) + WEIGHT[c.a] + Math.random() * 14;
+    const fresh = CARDS.filter(c => unlocked(c) && !st[c.id]).map(c => [rank(c), c]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
+    let flips = Math.max(0, Math.round(size / 4) - picked.filter(c => c.t === 'f').length), nHot = 0;
+    const perF = {}, perArea = {};
+    for (const c of fresh.filter(c => c.t === 'f')){ if (!flips || picked.length >= size) break; if ((perF[c.a] || 0) >= 2) continue; perF[c.a] = (perF[c.a] || 0) + 1; picked.push(c); flips--; }
+    for (const c of fresh.filter(c => c.t === 'm')){       // lo prioritario ocupa a lo más la mitad
+      if (picked.length >= size) break;
+      if (hot(c) ? nHot >= size / 2 : (perArea[c.a] || 0) >= size / 4) continue;
+      if (hot(c)) nHot++;
+      perArea[c.a] = (perArea[c.a] || 0) + 1; picked.push(c);
+    }
+    for (const c of [...fresh.filter(c => c.t === 'm'), ...fresh.filter(c => c.t === 'f')]){ if (picked.length >= size) break; if (!picked.includes(c)) picked.push(c); }
+  }
+  return shuffle(picked.map(c => c.id));
+}
+let shownAt = 0, answered = null;
+function startDay(){
+  const today = todayStr(), d = cardState.day;
+  if (d && d.date === today && d.queue.length + d.again.length + d.seen > 0) return;
+  const queue = buildSession(today);
+  cardState.day = {date:today, queue, again:[], total:queue.length, right:0, seen:0};
+}
+function currentCard(){
+  const d = cardState.day;
+  while (d.queue.length && !cardById.has(d.queue[0])) d.queue.shift();
+  while (d.again.length && !cardById.has(d.again[0])) d.again.shift();
+  if (d.queue.length) return {c:cardById.get(d.queue[0]), repeat:false};
+  if (d.again.length) return {c:cardById.get(d.again[0]), repeat:true};
+  return null;
+}
+function cardsView(){
+  startDay();
+  const d = cardState.day, cur = currentCard(), today = todayStr();
+  if (!cur) return `<div class="card">${d.seen
+    ? `<p class="stem">🎉 Repaso de hoy terminado</p><p class="muted">${d.right} de ${d.total} a la primera (${Math.round(100 * d.right / d.total)}%).</p>`
+    : `<p class="muted">${today === '2027-02-23' ? 'Hoy es descanso.' : 'Hoy no hay tarjetas. Se desbloquean al marcar la Practice de cada LM.'}</p>`}</div>`;
+  const c = cur.c;
+  if (!answered || answered.id !== c.id){ answered = {id:c.id, choice:null}; shownAt = Date.now(); }
+  const shown = answered.choice !== null;
+  const grades = (list) => list.map(([g, l], i) => `<button class="btn ${i ? '' : 'primary'}" data-grade="${g}">${l}</button>`).join('');
+  let body, actions = '';
+  if (c.t === 'm'){
+    body = `<p class="stem">${money(c.q)}</p>${c.o.map((o, i) => `<button class="opt ${!shown ? '' : i === c.c ? 'good' : i === answered.choice ? 'bad' : ''}" data-opt="${i}" ${shown ? 'disabled' : ''}><b>${LETTERS[i]}</b><span>${money(o)}</span></button>`).join('')}`;
+    if (shown){ body += `<div class="exp">${money(c.e)}</div>`; actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
+  } else {
+    body = `<p class="muted small">${esc(c.h)}</p><p class="stem">${money(c.q)}</p>`;
+    if (shown){ body += `<div class="exp">${money(c.e)}</div>`; actions = grades([['knew', 'La sabía'], ['guess', 'Adiviné'], ['wrong', 'No la sabía']]); }
+    else actions = '<button class="btn primary" data-opt="0">Ver respuesta</button>';
+  }
+  return `<div class="card"><p class="muted small">${esc(AREA_BY_K[c.a].short)}${c.lm ? ' · LM' + c.lm : ''} · ${cur.repeat ? 'otra vez' : (d.seen + 1) + ' de ' + d.total}</p>${body}<div class="row">${actions}</div></div>`;
+}
+function grade(g){
+  const d = cardState.day, cur = currentCard();
+  if (!cur) return;
+  const c = cur.c, today = todayStr(), slow = Date.now() - shownAt > 90000;
+  if (cur.repeat){ d.again.shift(); if (g === 'wrong') d.again.push(c.id); }
+  else {
+    d.queue.shift(); d.seen++;
+    const e = Object.assign({b:-1, f:0}, cardState.s[c.id]), acc = (cardState.acc[c.a] || [0, 0]).slice();
+    acc[1]++;
+    if (g === 'wrong'){ e.b = -1; e.f++; e.due = shift(today, 1); d.again.push(c.id); }
+    else {
+      d.right++; acc[0]++;
+      if (g === 'guess'){ e.b = -1; e.due = shift(today, 1); }
+      else { if (!slow) e.b = Math.min(e.b + 1, INTERVALS.length - 1); const n = INTERVALS[Math.max(e.b, 0)]; e.due = shift(today, slow ? Math.ceil(n / 2) : n); }
+    }
+    cardState.s[c.id] = e; cardState.acc[c.a] = acc;
+  }
+  answered = null;
+  if (!d.queue.length && !d.again.length && d.total){
+    cardState.last = {date:today, acc:d.right / d.total};
+    ALL.filter(t => t.date === today && !done[t.k] && actionFor(t) && actionFor(t).type === 'cards').forEach(t => setCompleted(t.k, true));
+  }
+  persist('cards'); render();
+}
+
+/* ---------- errores ---------- */
+function errorIds(){
+  const ids = new Set(Object.entries(practice.hist).filter(([, h]) => h.last === 0).map(([id]) => id));
+  return [...ids].filter(id => { const q = question(id); return q && (!q.mock || mockDone(q.area)); });
+}
+function record(q, choice){
+  const h = Object.assign({n:0, ok:0}, practice.hist[q.id]);
+  h.n++; h.last = choice === q.ans ? 1 : 0; h.ok += h.last;
+  practice.hist[q.id] = h;
+}
+/* Un ejercicio fallado regresa mañana como tarjeta, dentro del tope de 20 */
+function toCard(q){
+  if (!cardById.has(q.id)) return;
+  const e = Object.assign({b:-1, f:0}, cardState.s[q.id]);
+  e.b = -1; e.f++; e.due = shift(todayStr(), 1);
+  cardState.s[q.id] = e; persist('cards');
+}
+
+/* ---------- sesiones ---------- */
+function begin(cfg){
+  stopClock();
+  run = Object.assign({i:0, ans:Array(cfg.ids.length).fill(null), mode:'estudio', elapsed:0, pauses:0, pausedSecs:0, paused:false, at:Date.now()}, cfg);
+  if (run.limit){ run.left = run.limit; if (run.kind === 'parcial') run.end = Date.now() + run.limit * 1000; }
+  keepExam();
+  startClock();
+  go('practicar');
+}
+const isExam = r => r && (r.kind === 'mock' || r.kind === 'parcial') && r.mode === 'examen';
+function keepExam(){
+  if (!isExam(run)) return;
+  run.at = Date.now(); saved = clone(run); persist('session');
+}
+function stopClock(){ clearInterval(ticker); ticker = null; }
+function startClock(){
+  stopClock();
+  if (!run || !run.limit) return;
+  let n = 0;
+  ticker = setInterval(() => {
+    if (!run) return stopClock();
+    if (run.paused){ run.pausedSecs++; return; }
+    run.elapsed++;
+    run.left = run.end ? Math.max(0, Math.round((run.end - Date.now()) / 1000)) : run.left - 1;
+    const el = document.getElementById('clock');
+    if (el){ el.textContent = '⏱ ' + clockText(Math.max(0, run.left)); el.classList.toggle('red', run.left < 120); }
+    if (run.left <= 0) finish('time');
+    else if (isExam(run) && ++n % 5 === 0){ run.at = Date.now(); saved = clone(run); saveLocal(); }
+  }, 1000);
+}
+function resumeExam(){
+  if (!saved) return;
+  if (saved.ids.some(id => !question(id))){ toast('Ese examen ya no coincide con el banco de preguntas y se descartó.'); saved = null; persist('session'); return render(); }
+  run = clone(saved);
+  const away = Math.round((Date.now() - run.at) / 1000);
+  if (run.end){                                    // parcial: el tiempo siguió corriendo
+    run.elapsed += away; run.left = Math.max(0, Math.round((run.end - Date.now()) / 1000));
+  } else if (away > 120){ run.pauses++; run.pausedSecs += away; }
+  if (run.left <= 0) return finish('time');
+  startClock(); render();
+}
+function canReplace(){
+  if (!saved) return true;
+  if (!confirm(`Tienes a medias «${saved.title}». ¿Descartarlo y empezar otro?`)) return false;
+  saved = null; persist('session'); return true;
+}
+function offerMock(a){ pr.tab = 'examenes'; run = null; render(); const el = document.getElementById('mock-' + a); if (el){ el.classList.add('flash'); el.scrollIntoView({block:'center'}); } }
+function offerParcial(n){ pr.tab = 'examenes'; run = null; render(); const el = document.getElementById('par-' + n); if (el){ el.classList.add('flash'); el.scrollIntoView({block:'center'}); } }
+function showCards(){ pr.tab = 'tarjetas'; run = null; render(); }
+function startMock(a, mode){
+  if (mode === 'estudio' && !mockDone(a)) return toast('Primero haz el mock completo en modo examen.');
+  if (!canReplace()) return;
+  const ids = MOCKS[a].questions.map(q => q.id);
+  begin({id:`mock-${a}-${Date.now()}`, kind:'mock', area:a, mode, title:`Mock ${AREA_BY_K[a].short}`, ids, limit:mode === 'examen' ? ids.length * SEC_PER_Q : 0, task:mode === 'examen' ? mockTask(a, todayStr()) : undefined});
+}
+function startParcial(n){
+  if (locked(n).length) return toast('Antes haz el mock completo de: ' + locked(n).map(a => AREA_BY_K[a].short).join(', ') + '.');
+  if (!canReplace()) return;
+  begin({id:`par-${n}-${Date.now()}`, kind:'parcial', parcial:n, mode:'examen', title:`Parcial ${n}`, ids:parcialIds(n), limit:90 * 60, task:`par${n}-ex`});
+}
+function topicPool(areas, lm){ return CARDS.filter(c => c.t === 'm' && areas.includes(c.a) && (!lm || c.lm === lm)); }
+function startTopic(areas, n, lm, task){
+  const h = practice.hist;
+  const rank = c => (!h[c.id] ? 2 : h[c.id].last === 0 ? 3 : 0) + Math.random();
+  const ids = topicPool(areas, lm).map(c => [rank(c), c.id]).sort((x, y) => y[0] - x[0]).slice(0, n).map(x => x[1]);
+  if (!ids.length) return toast('No hay ejercicios para esa selección.');
+  begin({kind:'tema', title:'Por tema · ' + (areas.length > 2 ? 'mixto' : areas.map(a => AREA_BY_K[a].short).join(' + ')), ids, task});
+}
+/* 10 preguntas de Quant en 15 minutos, primero LM10 y LM6 */
+function ritmoIds(){
+  const pool = mockDone('q') ? MOCKS.q.questions : topicPool(['q'], 0).map(exercise);
+  const h = practice.hist, rank = q => (q.lm === 10 || q.lm === 6 ? 10 : 0) + (!h[q.id] ? 2 : h[q.id].last === 0 ? 3 : 0) + Math.random() * 2;
+  return pool.map(q => [rank(q), q.id]).sort((x, y) => y[0] - x[0]).slice(0, 10).map(x => x[1]);
+}
+function startRitmo(task){
+  const t = task || (ALL.find(x => /^qp-/.test(x.k) && x.date === todayStr()) || {}).k;
+  begin({kind:'ritmo', mode:'examen', title:'Ritmo Quant', ids:shuffle(ritmoIds()), limit:15 * 60, task:t});
+}
+function startErrors(task){
+  const ids = shuffle(errorIds()).slice(0, 20);
+  if (!ids.length){ run = null; render(); return toast('No tienes errores pendientes.'); }
+  begin({kind:'errores', title:'Repaso de errores', ids, task});
+}
+function showReview(a){
+  const x = [...practice.exams].reverse().find(e => a.parcial ? e.parcial === a.parcial : e.area === a.area);
+  if (!x || !x.wrong || !x.wrong.length){ run = null; render(); return toast('No hay errores registrados de ese examen.'); }
+  review(x);
+}
+function review(x){
+  stopClock();
+  run = {kind:'repaso', title:'Errores · ' + x.title, over:x};
+  go('practicar');
+}
+
+function choose(k){
+  const q = question(run.ids[run.i]);
+  const study = run.mode === 'estudio';
+  if (study && run.ans[run.i] !== null) return;
+  run.ans[run.i] = k;
+  if (study){
+    record(q, k); persist('practice');
+    if (k !== q.ans && (run.kind === 'tema' || run.kind === 'errores')) toCard(q);
+  } else keepExam();
+  render();
+}
+/* why: 'ask' el alumno pide terminar · 'time' se acabó el tiempo · 'grade' calificar incompleto */
+function finish(why){
+  const blank = run.ans.filter(x => x === null).length;
+  if (why === 'ask' && blank && isExam(run)){ run.asking = true; return render(); }
+  if (why === 'ask' && blank && run.kind === 'ritmo' && !confirm(`Te faltan ${blank}. ¿Terminar?`)) return;
+  stopClock();
+  const qs = run.ids.map(question), by = {}, byArea = {};
+  let ok = 0;
+  qs.forEach((q, i) => {
+    const hit = run.ans[i] === q.ans; if (hit) ok++;
+    for (const [map, key] of [[by, q.lm], [byArea, q.area]]){ map[key] = map[key] || [0, 0]; map[key][1]++; if (hit) map[key][0]++; }
+    if (run.mode === 'examen' && run.ans[i] !== null) record(q, run.ans[i]);
+  });
+  const complete = why === 'time' || !blank;
+  const pct = qs.length ? Math.round(100 * ok / qs.length) : 0;
+  const result = {id:run.id || `${run.kind}-${Date.now()}`, at:new Date().toISOString(), date:todayStr(), kind:run.kind, area:run.area || null, parcial:run.parcial || null, title:run.title,
+    n:qs.length, ok, pct, by:run.kind === 'mock' ? by : {}, byArea:run.kind === 'parcial' ? byArea : {}, secs:run.elapsed || null, pauses:run.pauses, pausedSecs:run.pausedSecs,
+    partial:!complete, wrong:run.ids.filter((id, i) => run.ans[i] !== qs[i].ans), mine:run.ans.filter((a, i) => a !== qs[i].ans)};
+  if (isExam(run)){
+    practice.exams.push(result); saved = null; persist('session');
+    if (complete && run.task) completeTask(run.task, pct);
+  } else if (complete && run.task && !(run.task.startsWith('er-') && !qs.length)) completeTask(run.task);
+  persist('practice');
+  run = {kind:'resultado', title:run.title, over:result};
+  go('practicar');
+  push();
+}
+function saveForLater(){ keepExam(); stopClock(); run = null; push(); go('hoy'); }
+
+/* ---------- pantallas ---------- */
+const solution = (q, chosen) => `<div class="exp">${chosen === q.ans ? '✅ <b>Correct.</b> ' : `❌ <b>Answer: ${LETTERS[q.ans]}.</b> `}${money(q.exp)}</div>${q.calc ? `<div class="calc"><b>BA II Plus</b><br>${q.calc}</div>` : ''}`;
+function wrongList(x){
+  return x.wrong.map((id, j) => {
+    const q = question(id), a = x.mine[j];
+    if (!q || (a === null && q.mock && !mockDone(q.area))) return '';   // lo que no contestó de un área protegida no se muestra
+    return `<div class="card"><p class="muted small">${tag(AREA_BY_K[q.area].short, `var(--a-${q.area})`)}LM${q.lm} · ${a === null ? 'sin contestar' : 'elegiste ' + LETTERS[a]} · correcta ${LETTERS[q.ans]}</p>
+      <p class="stem">${money(q.q)}</p>${q.opts.map((o, k) => `<p class="ro ${k === q.ans ? 'good' : ''}">${LETTERS[k]}. ${money(o)}</p>`).join('')}${solution(q, a)}</div>`;
+  }).join('');
+}
+function resultView(){
+  const x = run.over, bars = Object.keys(x.byArea || {}).length ? Object.entries(x.byArea).map(([a, v]) => [AREA_BY_K[a].short, v])
+    : Object.entries(x.by || {}).map(([lm, v]) => ['LM' + lm, v]);
+  return `${run.kind === 'resultado' ? `<div class="card"><h2>${esc(x.title)}${x.partial ? ' · incompleto' : ''}</h2>
+    <p class="big ${x.pct >= 70 ? 'ok' : 'red'}">${x.pct}% <small>(${x.ok}/${x.n})</small></p>
+    <p class="muted">${x.secs ? 'Tiempo: ' + clockText(x.secs) : ''}${x.pauses ? ` · ${x.pauses} pausa(s), ${clockText(x.pausedSecs)}` : ''}</p>
+    <table>${bars.map(([l, [o, n]]) => `<tr><td>${esc(l)}</td><td>${o}/${n}</td><td class="${o / n >= .7 ? 'ok' : 'red'}">${Math.round(100 * o / n)}%</td></tr>`).join('')}</table>
+    <div class="row"><button class="btn primary" data-act="leave">Listo</button></div></div>`
+    : `<div class="card"><h2>${esc(run.title)}</h2><button class="btn" data-act="leave">← Volver</button></div>`}${wrongList(x)}`;
+}
+function renderRun(){
+  const app = document.getElementById('app');
+  document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === 'practicar'));
+  if (run.over){ app.innerHTML = resultView(); return typeset(app); }
+  const q = question(run.ids[run.i]), a = run.ans[run.i], study = run.mode === 'estudio', shown = study && a !== null;
+  const answeredN = run.ans.filter(x => x !== null).length, last = run.i === run.ids.length - 1;
+  const ask = run.asking ? `<div class="card warn"><b>Te faltan ${run.ids.length - answeredN} preguntas.</b> ¿Calificas así o lo guardas para seguir?
+    <div class="row"><button class="btn primary" data-act="save">Guardar y seguir luego</button><button class="btn" data-act="grade">Calificar incompleto</button><button class="btn" data-act="keep">Volver</button></div>
+    <p class="muted small">Un examen incompleto no marca la tarea.</p></div>` : '';
+  app.innerHTML = `${ask}<div class="card">
+    <div class="qhead"><b>${esc(run.title)}</b>${run.limit ? `<span id="clock" class="clock">⏱ ${clockText(Math.max(0, run.left))}</span>` : ''}
+      ${run.kind === 'mock' && !study ? `<button class="btn" data-act="pause">${run.paused ? '▶ Seguir' : '⏸ Pausa'}</button>` : ''}</div>
+    <p class="muted small">Question ${run.i + 1} of ${run.ids.length} · ${esc(AREA_BY_K[q.area].short)} · LM${q.lm}</p>
+    <div class="meter"><i style="width:${100 * answeredN / run.ids.length}%"></i></div>
+    ${run.paused ? '<p class="stem">En pausa. Las preguntas se muestran al seguir.</p>' : `
+    <p class="stem">${money(q.q)}</p>
+    ${q.opts.map((o, k) => `<button class="opt ${shown ? (k === q.ans ? 'good' : k === a ? 'bad' : '') : a === k ? 'sel' : ''}" data-pick="${k}" ${shown ? 'disabled' : ''}><b>${LETTERS[k]}</b><span>${money(o)}</span></button>`).join('')}
+    ${shown ? solution(q, a) : ''}
+    <div class="row between"><button class="btn" data-act="prev" ${run.i ? '' : 'disabled'}>←</button>
+      <button class="btn" data-act="end">Terminar</button>
+      ${last ? '<button class="btn primary" data-act="end">Calificar</button>' : '<button class="btn primary" data-act="next">Siguiente →</button>'}</div>`}
+  </div>
+  ${isExam(run) && !run.paused ? `<div class="card grid">${run.ids.map((id, i) => `<button class="num ${run.ans[i] !== null ? 'on' : ''} ${i === run.i ? 'now' : ''}" data-jump="${i}">${i + 1}</button>`).join('')}</div>` : ''}`;
+  typeset(app);
+}
+function topicView(){
+  const a = pr.area, mods = [...new Set(topicPool([a], 0).map(c => c.lm))].sort((x, y) => x - y);
+  const pool = topicPool([a], pr.lm);
+  const seen = pool.filter(c => practice.hist[c.id]).length, errs = errorIds().length;
+  return `<div class="card"><h2>Ejercicios por tema</h2>
+    <div class="chips">${AREA_KEYS.map(k => `<button class="chip ${k === a ? 'on' : ''}" data-area="${k}">${esc(AREA_BY_K[k].short)}</button>`).join('')}</div>
+    <div class="chips"><button class="chip ${pr.lm ? '' : 'on'}" data-lm="0">Todos</button>${mods.filter(Boolean).map(m => `<button class="chip ${pr.lm === m ? 'on' : ''}" data-lm="${m}">LM${m}</button>`).join('')}</div>
+    <div class="chips">${[10, 20, 40].map(n => `<button class="chip ${pr.n === n ? 'on' : ''}" data-n="${n}">${n} preguntas</button>`).join('')}</div>
+    <p class="muted small">${pool.length} ejercicios · ${seen} ya vistos. Lo que falles regresa mañana como tarjeta.</p>
+    <div class="row"><button class="btn primary" data-act="topic">Empezar</button></div></div>
+  <div class="card"><h2>Ritmo Quant</h2><p class="muted small">10 preguntas en 15 min, primero LM10 y LM6.</p><button class="btn" data-act="ritmo">Empezar ritmo</button></div>
+  <div class="card"><h2>Mis errores</h2><p class="muted small">${errs} preguntas cuyo último intento fue incorrecto.</p><button class="btn" data-act="errors" ${errs ? '' : 'disabled'}>Repasar hasta 20</button></div>`;
+}
+function examsView(){
+  const parcial = n => {
+    const p = PARCIALES[n], miss = locked(n), task = TASK.get(`par${n}-ex`);
+    return `<div class="item" id="par-${n}"><div class="body"><p class="title">Parcial ${n} · ${p.areas.map(a => AREA_BY_K[a].short).join(', ')}</p>
+      <p class="muted small">${task ? esc(fmtDateShort(task.date)) + ' · ' : ''}60 preguntas · 90 min · sin pausa${miss.length ? ' · 🔒 falta el mock de ' + miss.map(a => AREA_BY_K[a].short).join(', ') : ''}</p>
+      <button class="btn" data-parcial="${n}" ${miss.length ? 'disabled' : ''}>Empezar</button></div></div>`;
+  };
+  const mock = a => {
+    const x = lastMock(a), open = mockDone(a);
+    return `<div class="item" id="mock-${a}"><i class="dot" style="--c:var(--a-${a})"></i><div class="body"><p class="title">${esc(AREA_BY_K[a].short)} ${open ? '' : '🔒'}</p>
+      <p class="muted small">${MOCKS[a].questions.length} preguntas · ${Math.round(MOCKS[a].questions.length * 1.5)} min${x ? ` · último: ${x.pct}%` : ''}</p>
+      <button class="btn primary" data-mock="${a}" data-mode="examen">${open ? 'Repetir en examen' : 'Hacer completo'}</button>
+      ${open ? `<button class="btn" data-mock="${a}" data-mode="estudio">Estudiar</button>` : ''}</div></div>`;
+  };
+  return `<div class="card"><h2>Parciales</h2>${[1, 2, 3].map(parcial).join('')}</div>
+    <div class="card"><h2>Mock Exams</h2><p class="muted small">🔒 Las preguntas de un área se abren al hacer su mock completo.</p>${AREA_KEYS.map(mock).join('')}</div>
+    <div class="card"><h2>Traer historial</h2><p class="muted small">En el HTML del mock pulsa «Copiar historial» y pégalo aquí.</p>
+      <textarea id="histBox" rows="3" aria-label="Historial copiado"></textarea><button class="btn" data-act="import">Importar</button></div>`;
+}
+function pagePractice(){
+  const tabs = [['tarjetas', 'Tarjetas de hoy'], ['tema', 'Por tema'], ['examenes', 'Mocks y parciales']];
+  return `${saved ? `<div class="card warn"><b>A medias:</b> ${esc(saved.title)} · ${saved.ans.filter(x => x !== null).length}/${saved.ids.length}
+    <div class="row"><button class="btn primary" data-act="resume">Seguir</button></div></div>` : ''}
+  <div class="seg">${tabs.map(([k, l]) => `<button class="${pr.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div>
+  ${pr.tab === 'tarjetas' ? cardsView() : pr.tab === 'tema' ? topicView() : examsView()}`;
+}
+/* Historial de los HTML de mock: {cfa:'hist', code:'01', hist:{id:{n, ok, last}}} */
+function importHistory(text){
+  let v;
+  try { v = JSON.parse(text); } catch (e) { return 0; }
+  if (!v || v.cfa !== 'hist' || !v.hist) return 0;
+  let n = 0;
+  for (const [id, h] of Object.entries(v.hist)){
+    if (!MOCKQ.has(id) || (practice.hist[id] && practice.hist[id].n >= h.n)) continue;
+    practice.hist[id] = {n:h.n, ok:h.ok, last:h.last}; n++;
+  }
+  if (n) persist('practice');
+  return n;
+}
+
+const PRACTICE_ACTS = {
+  topic:() => startTopic([pr.area], pr.n, pr.lm), ritmo:() => startRitmo(), errors:() => startErrors(),
+  prev:() => { run.i--; keepExam(); render(); }, next:() => { run.i++; keepExam(); render(); },
+  end:() => finish('ask'), grade:() => finish('grade'), keep:() => { run.asking = false; render(); }, save:saveForLater,
+  pause:() => { run.paused = !run.paused; if (run.paused) run.pauses++; keepExam(); render(); },
+  leave:() => { run = null; render(); window.scrollTo(0, 0); },
+  import:() => { const n = importHistory(document.getElementById('histBox').value.trim()); toast(n ? `Importadas ${n} respuestas.` : 'No encontré historial nuevo en lo pegado.'); if (n) render(); }
+};
+function onPracticeClick(d){
+  if (d.act && PRACTICE_ACTS[d.act]) PRACTICE_ACTS[d.act]();
+  else if (d.tab){ pr.tab = d.tab; render(); }
+  else if (d.opt !== undefined){ answered.choice = Number(d.opt); render(); }
+  else if (d.grade) grade(d.grade);
+  else if (d.pick !== undefined) choose(Number(d.pick));
+  else if (d.jump !== undefined){ run.i = Number(d.jump); keepExam(); render(); window.scrollTo(0, 0); }
+  else if (d.area){ pr.area = d.area; pr.lm = 0; render(); }
+  else if (d.lm !== undefined){ pr.lm = Number(d.lm); render(); }
+  else if (d.n){ pr.n = Number(d.n); render(); }
+  else if (d.mock) startMock(d.mock, d.mode);
+  else if (d.parcial) startParcial(Number(d.parcial));
+  else if (d.review) review(practice.exams.find(x => x.id === d.review));
+}

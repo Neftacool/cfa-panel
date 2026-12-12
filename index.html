@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Panel CFA</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="theme-color" content="#2e3a59">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body class="locked">
+<header class="topbar">
+  <div class="inner">
+    <div class="brand"><span class="mark">📚</span><div><h1>CFA Level I</h1><p id="syncStatus">Panel de estudio</p></div></div>
+    <nav class="top-nav" aria-label="Páginas">
+      <button data-nav="hoy">☀️ Hoy</button><button data-nav="practicar">🧠 Practicar</button><button data-nav="avance">📈 Avance</button><button data-nav="plan">📅 Plan</button><button data-nav="material">📁 Material</button>
+    </nav>
+  </div>
+</header>
+<main id="app"></main>
+<div id="viewer" hidden></div>
+<div id="toast" role="status" hidden></div>
+<nav class="tabbar" aria-label="Páginas">
+  <button data-nav="hoy"><i>☀️</i>Hoy</button><button data-nav="practicar"><i>🧠</i>Practicar</button><button data-nav="avance"><i>📈</i>Avance</button><button data-nav="plan"><i>📅</i>Plan</button><button data-nav="material"><i>📁</i>Material</button>
+</nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script src="github.js"></script>
+<script src="inicio.js"></script>
+</body>
+</html>

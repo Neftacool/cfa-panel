@@ -1,0 +1,11 @@
+{
+  "name": "Panel CFA Level I",
+  "short_name": "Panel CFA",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f5f9",
+  "theme_color": "#2e3a59",
+  "lang": "es-MX",
+  "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}]
+}
