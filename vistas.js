@@ -36,31 +36,60 @@ const PACE_TEXT = {
   risk:['🔴 En riesgo', 'A tu ritmo actual terminas después del 10 de febrero.']
 };
 const balance = p => Math.abs(p.diff) < 1 ? 'Sin diferencia contra el plan' : `${fmtH(Math.abs(p.diff))} h ${p.diff > 0 ? 'por delante' : 'por detrás'}`;
-function nextTask(){
-  const t = todayStr();
-  return ALL.find(x => isLate(x, t)) || ALL.find(x => x.date === t && !done[x.k]) || ALL.find(x => x.date > t && !done[x.k]) || null;
+/* La ronda en curso (o la que sigue) y las que faltan después de ella */
+function dayRounds(){
+  const pend = pendingToday(todayStr());
+  let cur = pomo.parts && pomo.parts.filter(p => !done[p.k]);
+  if (cur && cur.length){
+    cur = {exam:cur.length === 1 && isExamTask(cur[0].k), min:cur.reduce((s, p) => s + p.min, 0), parts:cur};
+    cur.parts.forEach(p => { const it = pend.find(x => x.k === p.k); if (it) it.left = Math.max(0, it.left - p.min); });
+    return {cur, rest:rounds(pend)};
+  }
+  const all = rounds(pend);
+  return {cur:all[0] || null, rest:all.slice(1)};
+}
+function partRow(p){
+  const t = TASK.get(p.k), pg = pageRange(p.k, p.at, p.min), a = actionFor(t);
+  return `<div class="part"><p class="title">${esc(t.text)}</p>
+    <div class="meta">${t.date < todayStr() ? tag(fmtDateShort(t.date), 'var(--red)') : ''}${areaTag(t)}<span>${p.min} min${p.min < t.min ? ' de ' + t.min : ''}</span>${pg ? `<span>págs ${pg[0]}–${pg[1]}</span>` : ''}${a ? `<button class="link" data-open="${t.k}" data-at="${p.at}" data-min="${p.min}">${OPENS[a.type]} →</button>` : ''}</div></div>`;
+}
+/* Las rondas que faltan, en tarjetas de 3; lo que pase de los pomodoros del día queda plegado */
+function pomoCards(cur, rest){
+  const today = todayStr(), goal = pomosFor(today), groups = [];
+  let at = (focusRounds[today] || 0) + (cur ? slots(cur) : 0);
+  rest.forEach(r => {
+    const i = Math.floor(at / PER_POMO);
+    (groups[i] = groups[i] || []).push(`<div class="round"><p class="round-head">${r.exam ? 'Examen · ' + r.min + ' min seguidos' : 'Ronda ' + (at % PER_POMO + 1) + ' · ' + r.min + ' min'}</p>${r.parts.map(partRow).join('')}</div>`);
+    at += slots(r);
+  });
+  const card = (g, i) => g ? `<div class="card pomo-card"><h2>Pomodoro ${i + 1}</h2>${g.join('')}</div>` : '';
+  const planned = groups.slice(0, goal).map(card).join('');
+  const extra = groups.slice(goal).map((g, i) => card(g, i + goal)).join('');
+  return planned + (extra ? `<details id="extra"><summary>Si te queda tiempo</summary>${extra}</details>` : '');
 }
 function pageToday(){
-  const t = todayStr(), nx = nextTask(), p = computePace(ALL, done, log, t);
+  const t = todayStr(), p = computePace(ALL, done, log, t);
   const items = ALL.filter(x => x.date === t), late = ALL.filter(x => isLate(x, t));
-  const total = items.reduce((s, x) => s + x.min, 0), made = items.filter(x => done[x.k]).reduce((s, x) => s + x.min, 0);
+  const total = items.reduce((s, x) => s + x.min, 0), made = items.reduce((s, x) => s + (done[x.k] ? x.min : focusParts[x.k] || 0), 0);
   const pct = total ? Math.round(100 * made / total) : 0;
-  const when = !nx ? '' : nx.date === t ? 'hoy' : nx.date < t ? 'atrasada del ' + fmtDateShort(nx.date) : 'del ' + fmtDateShort(nx.date);
+  const n = focusRounds[t] || 0, goal = pomosFor(t), {cur, rest} = dayRounds();
+  const head = !cur ? '🎉 Terminaste lo de hoy.' : n >= goal * PER_POMO ? `Cumpliste tus ${goal} pomodoros 🎉` : `Pomodoro ${Math.floor(n / PER_POMO) + 1} de ${goal} · ronda ${n % PER_POMO + 1}`;
   return `
   ${saved ? `<div class="card warn"><b>Tienes un examen a medias:</b> ${esc(saved.title)} · ${saved.ans.filter(x => x !== null).length}/${saved.ids.length} contestadas
     <div class="row"><button class="btn primary" data-act="resume">Seguir</button></div></div>` : ''}
   <div class="hero">
-    <div class="hero-top"><span>Siguiente acción · ${esc(when)}</span><span class="days">${Math.max(0, diffDays(t, EXAM))} días al examen</span></div>
-    <p class="hero-title">${nx ? esc(nx.text) : '🎉 Terminaste el plan.'}</p>
-    ${nx ? `<p class="hero-sub">${esc(areaOf(nx.topic).short)} · ${nx.min} min</p>
-    <div class="row"><button class="btn light" data-start="${nx.k}">Empezar ▶</button><button class="btn outline" data-done="${nx.k}">Hecho ✓</button></div>` : ''}
+    <div class="hero-top"><span>${esc(fmtDateLong(t))}</span><span class="days">${Math.max(0, diffDays(t, EXAM))} días al examen</span></div>
+    <p class="hero-title">${head}</p>
     <div class="meter"><i style="width:${pct}%"></i></div>
-    <p class="hero-sub">${total ? `Hoy: ${fmtH(made)} de ${fmtH(total)} h (${pct}%)` : 'Hoy es día libre.'}</p>
+    <p class="hero-sub">${total ? `Hoy: ${fmtH(made)} de ${fmtH(total)} h (${pct}%)` : 'Hoy es día libre.'}${late.length ? ` · atrasado ${fmtH(late.reduce((s, x) => s + x.min, 0))} h` : ''}</p>
   </div>
   <div class="card pomo" id="pomo"></div>
+  ${pomoCards(cur, rest)}
   <button class="card verdict ${p.status}" data-go="avance"><b>${PACE_TEXT[p.status][0]}</b><span>${esc(balance(p))} →</span></button>
-  <div class="card">${items.length ? renderDay(t, esc(fmtDateLong(t))) : '<p class="muted">🎉 Hoy no tienes tareas.</p>'}
-  ${late.length ? `<details><summary class="red">Atrasadas (${late.length}) · ${fmtH(late.reduce((s, x) => s + x.min, 0))} h</summary>${late.map(x => renderTask(x, {late:true})).join('')}</details>` : ''}</div>`;
+  <div class="card">
+    ${items.length ? `<details id="lista"><summary>Lista de tareas de hoy (${items.filter(x => done[x.k]).length}/${items.length})</summary>${renderDay(t, esc(fmtDateLong(t)))}</details>` : '<p class="muted">🎉 Hoy no tienes tareas.</p>'}
+    ${late.length ? `<details id="atrasadas"><summary class="red">Atrasadas (${late.length}) · ${fmtH(late.reduce((s, x) => s + x.min, 0))} h</summary>${late.map(x => renderTask(x, {late:true})).join('')}</details>` : ''}
+  </div>`;
 }
 
 /* ---------- Avance ---------- */
@@ -210,10 +239,18 @@ function slideKeys(a, part){
 }
 const deckDone = (a, part) => { const ks = slideKeys(a, part); return ks.length > 0 && ks.every(k => done[k]); };
 const markLabel = (a, part) => deckDone(a, part) ? '✓ Terminada' : 'Terminar';
+const deckTaps = {};   // lo que marcó cada ✓ en esta visita, para deshacer solo eso
 function toggleDeck(a, i){
-  const part = AREA_BY_K[a].parts[i], was = deckDone(a, part);
-  if (was && !confirm(`¿Quitar la marca de terminada a ${AREA_BY_K[a].short} ${part.lm}?`)) return;
-  slideKeys(a, part).forEach(k => { if (was || !done[k]) setCompleted(k, !was); });
+  const part = AREA_BY_K[a].parts[i], was = deckDone(a, part), id = a + '-' + i;
+  if (was){
+    const off = deckTaps[id] || slideKeys(a, part);
+    if (!confirm(`¿Quitar la marca de terminada a ${AREA_BY_K[a].short} ${part.lm}? Se desmarcan ${off.length} bloque${off.length > 1 ? 's' : ''} del plan.`)) return;
+    off.forEach(k => setCompleted(k, false));
+    delete deckTaps[id];
+  } else {
+    deckTaps[id] = slideKeys(a, part).filter(k => !done[k]);
+    deckTaps[id].forEach(k => setCompleted(k, true));
+  }
   const b = $('deckMark');
   if (b){ b.textContent = markLabel(a, part); b.classList.toggle('done', !was); }
   render();
@@ -261,12 +298,12 @@ function render(){
 function go(page){ ui.page = page; if (location.hash !== '#' + page) history.pushState(null, '', '#' + page); render(); window.scrollTo(0, 0); }
 
 /* Abre lo que le toca a una tarea */
-function openTask(k){
+function openTask(k, range){
   const t = TASK.get(k), a = t && actionFor(t);
   if (!a) return false;
   const weakest = n => weakAreas()[n ? n - 1 : 0];
   if (a.type === 'form'){ if (a.forms.length > 1){ go('material'); toast('Abre: ' + a.forms.map(formName).join(' y ')); } else { go('material'); openForm(a.forms[0]); } }
-  else if (a.type === 'slides'){ go('material'); if (a.lm) openSlides(a.area, partOf(a.area, a.lm)); const el = $('slides-' + (a.area || weakest(a.weak))); if (el){ el.open = true; el.scrollIntoView(); } }
+  else if (a.type === 'slides'){ go('material'); if (a.lm) openSlides(a.area, partOf(a.area, a.lm), range); const el = $('slides-' + (a.area || weakest(a.weak))); if (el){ el.open = true; el.scrollIntoView(); } }
   else if (a.type === 'dominio'){ go('avance'); $('dominio').scrollIntoView(); }
   else {
     go('practicar');
@@ -285,8 +322,14 @@ function openTask(k){
 }
 
 /* ---------- pomodoro 50/10 ---------- */
-const FOCUS = 50 * 60, REST = 10 * 60;
-const pomo = {left:FOCUS, phase:'focus', timer:null, end:0, credited:0};
+const FOCUS = 50 * 60, REST = 10 * 60, POMO_KEY = 'cfa_pomo';
+/* phase: idle · focus · ask (terminó, falta decir cómo te fue) · rest; parts = la ronda que se está estudiando */
+const pomo = {phase:'idle', left:FOCUS, end:0, timer:null, parts:null, credited:0, day:null};
+let audio = null;
+function savePomo(){
+  pomo.day = todayStr();
+  localStorage.setItem(POMO_KEY, JSON.stringify(Object.assign({}, pomo, {timer:!!pomo.timer})));
+}
 function creditFocus(){
   if (pomo.phase !== 'focus') return;
   const secs = (FOCUS - pomo.left) - pomo.credited;
@@ -295,32 +338,114 @@ function creditFocus(){
   focusDays[todayStr()] = Math.round(((focusDays[todayStr()] || 0) + secs / 60) * 10) / 10;
   persist('focus');
 }
-function drawPomo(){
-  const clock = `${pad(Math.floor(pomo.left / 60))}:${pad(pomo.left % 60)}`;
-  document.title = pomo.timer ? `${clock} · ${pomo.phase === 'focus' ? 'Foco' : 'Descanso'}` : 'Panel CFA';
-  const el = $('pomo');
-  if (!el) return;
-  const focus = focusDays[todayStr()];
-  el.innerHTML = `<span>${pomo.timer ? (pomo.phase === 'focus' ? '🎯 Foco' : '☕ Descanso') : '⏱️ Pomodoro 50/10'}</span><b>${clock}</b>
-    <button class="btn" data-act="pomo">${pomo.timer ? 'Pausar' : 'Iniciar'}</button><button class="btn" data-act="pomoReset">Reiniciar</button>
-    ${focus ? `<span class="muted small">hoy: ${Math.round(focus)} min</span>` : ''}`;
+/* El navegador solo deja sonar después de un toque: se prepara al empezar */
+function primeAudio(){
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  audio = audio || new Ctx();
+  if (audio.state === 'suspended') audio.resume();
 }
+function alarm(msg){
+  if (audio) [0, .35, .7].forEach(at => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880; g.gain.value = .25;
+    o.connect(g); g.connect(audio.destination); o.start(audio.currentTime + at); o.stop(audio.currentTime + at + .2);
+  });
+  if (window.navigator && window.navigator.vibrate) window.navigator.vibrate([300, 150, 300, 150, 300]);
+  toast(msg, 20000);
+}
+const pomoClock = () => `${pad(Math.floor(pomo.left / 60))}:${pad(pomo.left % 60)}`;
+function drawClock(){
+  document.title = pomo.phase === 'ask' ? '⏰ ¿Terminaste?' : pomo.timer ? `${pomoClock()} · ${pomo.phase === 'rest' ? 'Descanso' : 'Foco'}` : 'Panel CFA';
+  const el = $('pomoTime');
+  if (el) el.textContent = pomoClock();
+}
+function drawPomo(){
+  const el = $('pomo');
+  if (el){
+    const cur = dayRounds().cur, btn = (act, label, cls = '') => `<button class="btn ${cls}" data-act="${act}">${label}</button>`;
+    const state = {idle:'⏱️ Siguiente ronda', focus:pomo.timer ? '🎯 Foco' : '⏸️ En pausa', ask:'⏰ ¿Terminaste la ronda?', rest:pomo.timer ? '☕ Descanso' : '⏸️ Descanso en pausa'}[pomo.phase];
+    const run = btn('pomo', pomo.timer ? 'Pausar' : pomo.phase === 'idle' ? (cur && cur.exam ? 'Abrir' : 'Empezar ▶') : 'Seguir', 'primary');
+    const close = cur ? btn('roundDone', 'Hecha ✓') + (cur.exam ? '' : btn('roundMiss', 'Me faltó')) : '';
+    const buttons = pomo.phase === 'rest' ? run + btn('skipRest', 'Saltar descanso') : pomo.phase === 'ask' ? close : run + close;
+    const focus = focusDays[todayStr()];
+    el.innerHTML = `<div class="pomo-top"><span>${state}</span><b id="pomoTime">${pomoClock()}</b></div>
+      ${cur && pomo.phase !== 'rest' ? cur.parts.map(partRow).join('') : ''}
+      <div class="row">${buttons}${pomo.phase === 'idle' ? '' : btn('pomoReset', 'Reiniciar')}${focus ? `<span class="muted small">hoy: ${Math.round(focus)} min</span>` : ''}</div>`;
+  }
+  drawClock();
+}
+function stopTimer(){ if (pomo.timer){ clearInterval(pomo.timer); pomo.timer = null; } }
+function runTimer(){
+  stopTimer();
+  pomo.end = Date.now() + pomo.left * 1000;
+  pomo.timer = setInterval(tick, 1000);
+  savePomo();
+}
+function tick(){
+  pomo.left = Math.max(0, Math.round((pomo.end - Date.now()) / 1000));
+  if (pomo.left) return drawClock();
+  stopTimer();
+  if (pomo.phase === 'focus'){
+    creditFocus();
+    if (pomo.parts){ pomo.phase = 'ask'; savePomo(); alarm('⏰ Terminó la ronda. Di en Hoy si la terminaste.'); }
+    else { startRest(); alarm('☕ Terminó la ronda: descansa 10 minutos.'); }
+  } else {
+    pomo.phase = 'idle'; pomo.left = FOCUS; savePomo();
+    const more = (focusRounds[todayStr()] || 0) % PER_POMO !== 0;   // tras la tercera ronda decides tú cuándo seguir
+    if (more) startRound();
+    alarm(more ? '🎯 Terminó el descanso: empieza la siguiente ronda.' : '🎉 Pomodoro completo. Empieza el siguiente cuando quieras.');
+  }
+  if (ui.page === 'hoy') render(); else drawPomo();
+}
+function startRound(){
+  const cur = dayRounds().cur;
+  Object.assign(pomo, {phase:'focus', left:FOCUS, credited:0, parts:cur && !cur.exam ? cur.parts : null});
+  runTimer();
+}
+function startRest(){ Object.assign(pomo, {phase:'rest', left:REST, parts:null, credited:0}); runTimer(); }
 function pomoToggle(){
-  if (pomo.timer){ clearInterval(pomo.timer); pomo.timer = null; creditFocus(); }
+  primeAudio();
+  if (pomo.timer){ creditFocus(); stopTimer(); savePomo(); }
+  else if (pomo.phase !== 'idle') runTimer();
   else {
-    pomo.end = Date.now() + pomo.left * 1000;
-    pomo.timer = setInterval(() => {
-      pomo.left = Math.max(0, Math.round((pomo.end - Date.now()) / 1000));
-      if (!pomo.left){ creditFocus(); pomo.credited = 0; pomo.phase = pomo.phase === 'focus' ? 'rest' : 'focus'; pomo.left = pomo.phase === 'focus' ? FOCUS : REST; pomo.end = Date.now() + pomo.left * 1000; }
-      drawPomo();
-    }, 1000);
+    const cur = dayRounds().cur, first = cur && cur.parts[0];
+    if (!cur || !cur.exam) startRound();   // los exámenes llevan su propio reloj
+    render();
+    if (first) openTask(first.k, pageRange(first.k, first.at, first.min));
+    return;
   }
   drawPomo();
 }
-function pomoReset(){ if (pomo.timer){ creditFocus(); clearInterval(pomo.timer); } Object.assign(pomo, {timer:null, phase:'focus', left:FOCUS, credited:0}); drawPomo(); }
+function finishRound(finished){
+  primeAudio();
+  const cur = dayRounds().cur;
+  if (!cur) return;
+  creditFocus(); stopTimer();
+  closeRound(cur.parts, finished, todayStr());
+  startRest();
+  toast(finished ? 'Ronda guardada. Descansa 10 minutos.' : 'Guardado: lo que faltó va en la siguiente ronda.');
+  render();
+}
+function skipRest(){ stopTimer(); Object.assign(pomo, {phase:'idle', left:FOCUS, parts:null}); savePomo(); render(); }
+function pomoReset(){ creditFocus(); skipRest(); }
+/* El reloj sigue donde iba después de recargar */
+function loadPomo(){
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(POMO_KEY)); } catch (e) {}
+  if (!v || v.day !== todayStr()) return;
+  const running = v.timer;
+  Object.assign(pomo, v, {timer:null});
+  if (!running) return;
+  pomo.left = Math.max(0, Math.round((pomo.end - Date.now()) / 1000));
+  if (pomo.left) return runTimer();
+  if (pomo.phase === 'focus'){ creditFocus(); pomo.phase = pomo.parts ? 'ask' : 'idle'; pomo.left = pomo.parts ? 0 : FOCUS; }
+  else { pomo.phase = 'idle'; pomo.left = FOCUS; }
+  savePomo();
+}
 
 /* ---------- eventos ---------- */
-const ACTS = {pomo:pomoToggle, pomoReset, logout:() => logout(), closeForm:() => { closeForm(); render(); }, prevSlide:() => turnSlide(-1), nextSlide:() => turnSlide(1), resume:() => { go('practicar'); resumeExam(); }};
+const ACTS = {pomo:pomoToggle, pomoReset, roundDone:() => finishRound(true), roundMiss:() => finishRound(false), skipRest, logout:() => logout(), closeForm:() => { closeForm(); render(); }, prevSlide:() => turnSlide(-1), nextSlide:() => turnSlide(1), resume:() => { go('practicar'); resumeExam(); }};
 function onClick(e){
   const b = e.target.closest('button, [data-nav]');
   if (!b) return;
@@ -328,13 +453,7 @@ function onClick(e){
   if (d.nav){ closeForm(); run = null; go(d.nav); }
   else if (d.go) go(d.go);
   else if (d.act && ACTS[d.act]) ACTS[d.act]();
-  else if (d.done){ setCompleted(d.done, true); render(); }
-  else if (d.open) openTask(d.open);
-  else if (d.start){
-    const t = TASK.get(d.start), a = actionFor(t);
-    if (!(a && ['mock', 'parcial', 'ritmo'].includes(a.type)) && !pomo.timer) pomoToggle();
-    if (!openTask(d.start)) toast('Pomodoro en marcha. Esta tarea se hace fuera del panel (Canvas o simulacro).');
-  }
+  else if (d.open) openTask(d.open, d.at === undefined ? null : pageRange(d.open, Number(d.at), Number(d.min)));
   else if (d.sub){ ui.sub = d.sub; render(); }
   else if (d.cal){ ui.cal += Number(d.cal); ui.day = null; render(); }
   else if (d.day){ ui.day = d.day; render(); }
@@ -353,6 +472,7 @@ function onChange(e){
 
 function start(){
   loadLocal();
+  loadPomo();
   startSlides();
   document.addEventListener('click', onClick);
   document.addEventListener('change', onChange);

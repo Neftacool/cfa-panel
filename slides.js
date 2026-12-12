@@ -7,6 +7,17 @@ const slideFile = (a, part) => `${a}-${part.p.replace(/\D/g, '').padStart(2, '0'
 function partOf(a, lm){
   return AREA_BY_K[a].parts.find(p => { const n = p.lm.match(/\d+/g).map(Number); return lm >= n[0] && lm <= n[n.length - 1]; });
 }
+/* Páginas que tocan a un tramo de una tarea de slides, repartiendo el PDF entre sus bloques; null si dos LMs comparten PDF */
+function pageRange(k, at, min){
+  const m = k.match(/^(q|e|c|f|eq|fi|d|a|p|et)-lm(\d+)-s\d*$/);
+  if (!m) return null;
+  const part = partOf(m[1], Number(m[2]));
+  if (!part || part.lm.match(/\d+/g).length > 1) return null;
+  const re = new RegExp(`^${m[1]}-lm${m[2]}-s\\d*$`), blocks = ALL.filter(t => re.test(t.k));
+  const total = blocks.reduce((s, t) => s + t.min, 0), before = blocks.slice(0, blocks.findIndex(t => t.k === k)).reduce((s, t) => s + t.min, 0) + at;
+  const from = Math.min(part.pg, Math.floor(before * part.pg / total) + 1);
+  return [from, Math.max(from, Math.min(part.pg, Math.ceil((before + min) * part.pg / total)))];
+}
 const places = () => { try { return JSON.parse(localStorage.getItem(PLACE_KEY)) || {}; } catch (e) { return {}; } };
 
 /* Con internet usa siempre la versión vigente; sin internet, la última que se abrió aquí */
@@ -21,7 +32,7 @@ async function slidePdf(file){
 }
 
 let deck = null;   // {file, doc, page, url, job}
-async function openSlides(a, part){
+async function openSlides(a, part, range){
   closeForm();
   const file = slideFile(a, part), mine = deck = {file, page:1}, box = $('viewer');
   box.innerHTML = `<div class="viewer-bar"><b>${esc(AREA_BY_K[a].short)} · ${esc(part.lm)}</b><span><button class="btn ${deckDone(a, part) ? 'done' : ''}" id="deckMark" data-mark="${a}" data-part="${AREA_BY_K[a].parts.indexOf(part)}">${markLabel(a, part)}</button> <a class="btn" id="deckPdf" target="_blank" rel="noopener" hidden>PDF</a> <button class="btn" data-act="closeForm">Cerrar ✕</button></span></div>
@@ -35,7 +46,8 @@ async function openSlides(a, part){
     if (deck !== mine) return doc.destroy();
     deck.doc = doc; deck.url = URL.createObjectURL(blob);
     $('deckPdf').href = deck.url; $('deckPdf').hidden = false; $('deckTotal').textContent = 'de ' + doc.numPages;
-    await showSlide(places()[file] || 1);
+    const last = places()[file] || 1;   // si ya vas dentro del rango de la ronda, sigue donde ibas
+    await showSlide(range && (last < range[0] || last > range[1]) ? range[0] : last);
   } catch (e) {
     if (deck === mine) $('deck').innerHTML = `<p class="muted">${e.status === 404 ? 'Este PDF no está en cfa-datos.' : 'No se pudo abrir. Revisa tu conexión: sin internet solo se ven las slides que ya abriste en este dispositivo.'}</p>`;
   }

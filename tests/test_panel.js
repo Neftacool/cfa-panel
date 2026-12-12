@@ -35,7 +35,7 @@ function device(hub, {today = '2026-12-12'} = {}){
   class FakeDate extends RealDate { constructor(...a){ super(...(a.length ? a : [now])); } static now(){ return now; } }
   const ctx = {
     console, TextEncoder, Date:FakeDate, btoa, fetch:hub.fetch, confirm:() => true,
-    setTimeout:() => 0, clearTimeout(){}, setInterval:() => 0, clearInterval(){},
+    setTimeout:() => 0, clearTimeout(){}, setInterval:() => 1, clearInterval(){},
     localStorage:{getItem:k => k in storage ? storage[k] : null, setItem:(k, v) => { storage[k] = String(v); }, removeItem:k => { delete storage[k]; }},
     document:{getElementById:id => els[id] || (els[id] = el()), querySelectorAll:() => [], querySelector:() => null, addEventListener(){}, body:el(), title:''},
     location:{hash:'', href:'https://x/'}, history:{pushState(){}, replaceState(){}}, toast:m => { ctx.lastToast = m; }
@@ -172,6 +172,64 @@ test('historial pegado de un mock', () => {
   const id = mocks.q.questions[0].id;
   assert.strictEqual(d.run(`importHistory(JSON.stringify({cfa:'hist', code:'01', hist:{'${id}':{n:2, ok:1, last:0}, otro:{n:1}}}))`), 1);
   assert.strictEqual(d.run(`importHistory('basura')`), 0);
+});
+test('rondas: cada día del plan conserva sus minutos y ninguna pasa de 60, salvo los exámenes', () => {
+  const d = device(fakeGitHub());
+  const bad = d.run(`PLAN.map(day => {
+    const ts = ALL.filter(t => t.date === day.date);
+    const rs = rounds(ts.map(t => ({k:t.k, min:t.min, left:t.min, exam:isExamTask(t.k)})));
+    const sum = k => rs.reduce((s, r) => s + r.parts.filter(p => p.k === k).reduce((x, p) => x + p.min, 0), 0);
+    const ok = ts.every(t => sum(t.k) === t.min) && rs.every(r => r.exam || (r.min <= 60 && r.min === r.parts.reduce((s, p) => s + p.min, 0)));
+    return ok ? null : day.date;
+  }).filter(Boolean)`);
+  assert.deepStrictEqual([...bad], []);
+  assert.deepStrictEqual([...d.run(`['2026-12-14', '2027-01-04', '2027-01-20'].map(pomosFor)`)], [4, 3, 1]);
+});
+test('rondas: «Me faltó» deja 15 min, «Hecha» completa la tarea, y se une entre dos dispositivos', async () => {
+  const hub = fakeGitHub(), pc = device(hub), cel = device(hub);
+  const k = pc.run(`ALL.find(t => t.date === '2026-12-12' && t.min >= 60 && !isExamTask(t.k)).k`), min = pc.run(`TASK.get('${k}').min`);
+  pc.run(`closeRound([{k:'${k}', min:50, at:0}], false, '2026-12-12')`);
+  assert.strictEqual(pc.run(`focusParts['${k}']`), 35);
+  assert.strictEqual(pc.run(`pendingToday('2026-12-12').find(x => x.k === '${k}').left`), min - 35);
+  await pc.run(`push()`);
+  cel.run(`loadLocal()`); await cel.run(`sync()`);
+  assert.strictEqual(cel.run(`focusParts['${k}']`), 35);
+  cel.run(`closeRound([{k:'${k}', min:${min - 35}, at:35}], true, '2026-12-12')`);
+  assert.strictEqual(cel.run(`done['${k}']`), true);
+  assert.strictEqual(cel.run(`focusParts['${k}']`), undefined);
+  assert.strictEqual(cel.run(`focusRounds['2026-12-12']`), 2);
+  cel.run(`setCompleted('${k}', false)`);
+  assert.strictEqual(cel.run(`pendingToday('2026-12-12').find(x => x.k === '${k}').left`), min);
+});
+test('reloj: a los 50 min pregunta, «Hecha» inicia el descanso y sobrevive a recargar', () => {
+  const hub = fakeGitHub(), d = device(hub);
+  d.run(`startRound()`);
+  const parts = d.run(`JSON.stringify(pomo.parts)`);
+  d.advance(1500);
+  const again = device(hub); Object.assign(again.storage, d.storage); again.advance(1500);
+  again.run(`loadPomo()`);
+  assert.strictEqual(again.run(`pomo.left`), 25 * 60);
+  assert.strictEqual(again.run(`JSON.stringify(pomo.parts)`), parts);
+  again.advance(1600); again.run(`tick()`);
+  assert.strictEqual(again.run(`pomo.phase`), 'ask');
+  again.run(`finishRound(true)`);
+  assert.strictEqual(again.run(`pomo.phase`), 'rest');
+  assert.strictEqual(again.run(`focusRounds['2026-12-12']`), 1);
+  assert.strictEqual(Math.round(again.run(`focusDays['2026-12-12']`)), 50);
+  again.advance(601); again.run(`tick()`);
+  assert.strictEqual(again.run(`pomo.phase`), 'focus');   // la segunda ronda empieza sola
+});
+test('quitar el ✓ de una slide respeta los bloques que ya estaban hechos', () => {
+  const d = device(fakeGitHub()), i = d.run(`AREA_BY_K.q.parts.indexOf(partOf('q', 7))`);
+  d.run(`setCompleted('q-lm7-s1', true); toggleDeck('q', ${i}); toggleDeck('q', ${i})`);
+  assert.deepStrictEqual([...d.run(`Object.keys(done)`)], ['q-lm7-s1']);
+});
+test('páginas de cada ronda: los bloques cubren el PDF en orden', () => {
+  const d = device(fakeGitHub()), pg = d.run(`partOf('q', 7).pg`);
+  const [m1, m2] = [...d.run(`[TASK.get('q-lm7-s1').min, TASK.get('q-lm7-s2').min]`)];
+  const a = [...d.run(`pageRange('q-lm7-s1', 0, ${m1})`)], b = [...d.run(`pageRange('q-lm7-s2', 0, ${m2})`)];
+  assert.strictEqual(a[0], 1); assert.strictEqual(b[1], pg); assert(b[0] === a[1] || b[0] === a[1] + 1);
+  assert.strictEqual(d.run(`pageRange('f-lm4-s1', 0, 30)`), null);
 });
 test('unión: conserva las marcas de ambos y respeta las quitadas', () => {
   const d = device(fakeGitHub());

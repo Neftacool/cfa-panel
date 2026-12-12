@@ -104,6 +104,7 @@ const MS_BY_DATE = new Map(MILESTONES.map(m => [m.date, m]));
 
 /* ---------- estado ---------- */
 let done = {}, log = {}, focusDays = {}, analysis = null;
+let focusParts = {}, focusRounds = {};   // minutos ya estudiados de una tarea sin terminar; rondas cerradas por día
 let cardState = {s:{}, day:null, last:null, acc:{}};
 let practice = {hist:{}, exams:[]};
 let saved = null;   // examen (mock o parcial) en curso
@@ -116,7 +117,7 @@ const TOTAL_MIN = ALL.reduce((s, t) => s + t.min, 0);
 const DOCS = {
   progress:{get:() => ({done}), set:v => { done = v.done || {}; }},
   log:{get:() => ({entries:log}), set:v => { log = v.entries || {}; }},
-  focus:{get:() => ({days:focusDays}), set:v => { focusDays = v.days || {}; }},
+  focus:{get:() => ({days:focusDays, parts:focusParts, rounds:focusRounds}), set:v => { focusDays = v.days || {}; focusParts = v.parts || {}; focusRounds = v.rounds || {}; }},
   cards:{get:() => cardState, set:v => { cardState = Object.assign({s:{}, day:null, last:null, acc:{}}, v);
     if (cardState.day){ cardState.day.queue = cardState.day.queue || []; cardState.day.again = cardState.day.again || []; } }},
   practice:{get:() => practice, set:v => { practice = {hist:v.hist || {}, exams:v.exams || []}; }},
@@ -209,6 +210,7 @@ function sync(){ return queued(async () => { await pullNow(); await pushNow(); }
 function setCompleted(k, val){
   if (val){ done[k] = true; log[k] = Object.assign({}, log[k], {at:new Date().toISOString(), day:todayStr()}); }
   else { delete done[k]; delete log[k]; }
+  if (k in focusParts){ delete focusParts[k]; persist('focus'); }
   persist('progress'); persist('log');
 }
 function setScore(k, raw){
@@ -223,6 +225,54 @@ function completeTask(k, score){
   const was = !!done[k];
   if (!was) setCompleted(k, true);
   if (typeof score === 'number' && log[k] && typeof log[k].score !== 'number') setScore(k, score);
+}
+
+/* ---------- rondas de 50 min (3 rondas + descansos = 1 pomodoro) ---------- */
+const ROUND = 50, SLACK = 10, MIN_START = 15, PER_POMO = 3;
+/* Los mocks, parciales y simulacros van corridos, como en el examen */
+const isExamTask = k => /-mock2?$|^par\d-ex$|^sim\d-s\d$/.test(k);
+/* items: [{k, min, left, exam}] en el orden en que se estudian. No pierde ni inventa minutos. */
+function rounds(items){
+  const out = [];
+  let r = null;
+  const close = () => { if (r){ out.push(r); r = null; } };
+  for (const it of items){
+    let left = it.left;
+    if (left <= 0) continue;
+    if (it.exam){ close(); out.push({exam:true, min:left, parts:[{k:it.k, min:left, at:it.min - left}]}); continue; }
+    while (left > 0){
+      if (r && ROUND - r.min < MIN_START) close();
+      if (!r) r = {min:0, parts:[]};
+      const room = ROUND - r.min, take = left <= room + SLACK ? left : room;
+      r.parts.push({k:it.k, min:take, at:it.min - left});
+      r.min += take; left -= take;
+      if (r.min >= ROUND) close();
+    }
+  }
+  close();
+  return out;
+}
+/* Cuántas rondas «gasta» una ronda corrida larga */
+const slots = r => r.exam ? Math.max(1, Math.round(r.min / 60)) : 1;
+const pomosFor = day => Math.max(1, Math.round(capMin(day) / (PER_POMO * 50)));
+/* Lo pendiente de hoy: primero lo atrasado */
+function pendingToday(today){
+  return [...ALL.filter(t => isLate(t, today)), ...ALL.filter(t => t.date === today && !done[t.k])]
+    .map(t => ({k:t.k, min:t.min, left:t.min - Math.min(t.min - 1, focusParts[t.k] || 0), exam:isExamTask(t.k)}));
+}
+/* Cierra una ronda: «Hecha» acredita todo; «Me faltó» deja 15 min de la última tarea para la siguiente */
+function closeRound(parts, finished, today){
+  parts.forEach((p, i) => {
+    const t = TASK.get(p.k);
+    if (!t || done[p.k]) return;
+    const had = focusParts[p.k] || 0;
+    let now = had + p.min;
+    if (!finished && i === parts.length - 1) now = Math.max(had, Math.min(now - MIN_START, t.min - MIN_START));
+    if (now >= t.min) setCompleted(p.k, true);
+    else if (now > 0) focusParts[p.k] = now;
+  });
+  focusRounds[today] = (focusRounds[today] || 0) + slots({exam:parts.length === 1 && isExamTask(parts[0].k), min:parts.reduce((s, p) => s + p.min, 0)});
+  persist('focus');
 }
 
 /* ---------- dominio ---------- */
