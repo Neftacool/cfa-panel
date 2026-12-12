@@ -103,21 +103,30 @@ function renderChart(){
   svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
   svg.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
 }
-/* LMs terminados: kind 's' (slides, todos sus bloques) o 'p' (ejercicios) */
+/* LMs terminados [hechos, total]: kind 's' (slides, todos sus bloques) o 'p' (ejercicios) */
 function lmsDone(a, kind){
   const lms = new Map(), re = new RegExp(`^${a}-lm(\\d+)-${kind}\\d*$`);
   ALL.forEach(t => { const m = t.k.match(re); if (m) lms.set(m[1], lms.get(m[1]) !== false && !!done[t.k]); });
-  return lms.size ? `${[...lms.values()].filter(Boolean).length} de ${lms.size} LMs` : '—';
+  return [[...lms.values()].filter(Boolean).length, lms.size];
 }
+/* Una tarjeta por área: avance total, slides, ejercicios y mock */
 function mastery(){
-  const rows = AREAS.map(a => {
-    const scores = taskScores(a.k).map(o => o.v), avg = mean(scores), acc = cardState.acc[a.k], last = lastMock(a.k), weak = weakLms(a.k);
-    return `<tr><td><i class="dot" style="--c:var(--a-${a.k})"></i>${esc(a.short)}</td><td>${lmsDone(a.k, 's')}</td><td>${lmsDone(a.k, 'p')}</td>
-      <td>${avg === null ? '—' : Math.round(avg) + '%' + (avg < 70 ? ' ⚠️' : '')}</td><td>${last ? last.pct + '%' : done[a.k + '-mock'] ? 'Hecho ✓' : '—'}</td>
-      <td>${acc && acc[1] ? Math.round(100 * acc[0] / acc[1]) + '% de ' + acc[1] : '—'}</td>
-      <td>${weak.map(([lm, p]) => `LM${lm} (${p}%)`).join(', ') || '—'}</td></tr>`;
-  }).join('');
-  return `<div class="scroll"><table><tr><th>Área</th><th>Slides leídas</th><th>Ejercicios</th><th>Registrado</th><th>Último mock</th><th>Tarjetas</th><th>LMs &lt;70%</th></tr>${rows}</table></div>`;
+  const bar = (label, n, total, text) => `<div class="abar"><span>${label}</span><div class="track"><i style="width:${total ? 100 * n / total : 0}%"></i></div><b>${text || `${n}/${total}`}</b></div>`;
+  return `<div class="areas">${AREAS.map(a => {
+    const ts = ALL.filter(t => t.topic === a.topic), nd = ts.filter(t => done[t.k]).length, pct = ts.length ? Math.round(100 * nd / ts.length) : 0;
+    const avg = mean(taskScores(a.k).map(o => o.v)), acc = cardState.acc[a.k], last = lastMock(a.k), weak = weakLms(a.k), mock = last || done[a.k + '-mock'];
+    const notes = [
+      avg === null ? '' : `Promedio registrado: <b>${Math.round(avg)}%</b>${avg < 70 ? ' ⚠️' : ''}`,
+      acc && acc[1] ? `Tarjetas: <b>${Math.round(100 * acc[0] / acc[1])}%</b> de ${acc[1]}` : '',
+      weak.length ? `Por reforzar: ${weak.map(([lm, p]) => `LM${lm} (${p}%)`).join(', ')}` : ''
+    ].filter(Boolean);
+    return `<div class="area" style="--c:var(--a-${a.k})">
+      <div class="area-head"><b>${esc(a.short)}</b><span class="area-pct">${pct}%</span></div>
+      <div class="track big"><i style="width:${pct}%"></i></div>
+      <p class="muted small">${nd} de ${ts.length} tareas · peso ${esc(a.w)}</p>
+      ${bar('Slides', ...lmsDone(a.k, 's'))}${bar('Ejercicios', ...lmsDone(a.k, 'p'))}${bar('Mock', last ? last.pct : mock ? 100 : 0, 100, last ? last.pct + '%' : mock ? 'Hecho' : '—')}
+      ${notes.map(n => `<p class="small">${n}</p>`).join('')}</div>`;
+  }).join('')}</div>`;
 }
 function examHistory(){
   if (!practice.exams.length) return '<p class="muted">Aún no hay exámenes registrados.</p>';
@@ -139,7 +148,7 @@ function pageProgress(){
     ${kpi('Fin estimado', p.status === 'early' ? '—' : p.eta ? fmtDateShort(p.eta) : 'tras el examen')}
   </div>
   <div class="card"><h2>Planeado contra hecho</h2><p class="muted small"><i class="ln done"></i>Hecho <i class="ln plan"></i>Planeado <i class="ln dead"></i>10 feb</p><div id="chartBox"></div></div>
-  <div class="card" id="dominio"><h2>Dominio por área</h2>${mastery()}</div>
+  <div class="card" id="dominio"><h2>Avance por área</h2>${mastery()}</div>
   <div class="card"><h2>Historial de exámenes</h2>${examHistory()}</div>
   <div class="card"><h2>Último análisis</h2>${analysis ? `<p class="muted small">${esc(analysis.date || '')}</p><div class="pre">${esc(analysis.text)}</div>` : '<p class="muted">El primero toca el viernes 18 de diciembre.</p>'}</div>`;
 }
