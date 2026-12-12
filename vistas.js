@@ -203,14 +203,30 @@ function pagePlan(){
 }
 
 /* ---------- Material ---------- */
+/* Terminar una slide marca sus tareas de slides del plan (todos los bloques; «LM4-LM5» cubre las dos) */
+function slideKeys(a, part){
+  const n = part.lm.match(/\d+/g).map(Number), re = new RegExp(`^${a}-lm(\\d+)-s\\d*$`);
+  return ALL.filter(t => { const m = t.k.match(re); return m && m[1] >= n[0] && m[1] <= n[n.length - 1]; }).map(t => t.k);
+}
+const deckDone = (a, part) => { const ks = slideKeys(a, part); return ks.length > 0 && ks.every(k => done[k]); };
+const markLabel = (a, part) => deckDone(a, part) ? '✓ Terminada' : 'Terminar';
+function toggleDeck(a, i){
+  const part = AREA_BY_K[a].parts[i], was = deckDone(a, part);
+  if (was && !confirm(`¿Quitar la marca de terminada a ${AREA_BY_K[a].short} ${part.lm}?`)) return;
+  slideKeys(a, part).forEach(k => { if (was || !done[k]) setCompleted(k, !was); });
+  const b = $('deckMark');
+  if (b){ b.textContent = markLabel(a, part); b.classList.toggle('done', !was); }
+  render();
+}
 const FORM_LABEL = {maestro:'Formulario maestro', baii:'BA II Plus (teclas)', trampas:'Trampas de examen'};
 const formName = k => FORM_LABEL[k] || AREA_BY_K[k].short;
 function pageMaterial(){
   const keys = ['maestro', ...AREA_KEYS, 'baii', 'trampas'];
   return `<div class="card"><h2>Formularios</h2><div class="chips">${keys.map(k => `<button class="chip ${ui.form === k ? 'on' : ''}" data-form="${k}">${esc(formName(k))}</button>`).join('')}</div></div>
-  <div class="card"><h2>Slides por área</h2>${AREAS.map(a => {
-    return `<details id="slides-${a.k}"><summary><i class="dot" style="--c:var(--a-${a.k})"></i>${esc(a.topic)} <span class="muted small">· ${esc(a.w)} · ${a.lms} LMs</span></summary>
-      <div class="decks">${a.parts.map((p, i) => `<button class="chip" data-slides="${a.k}" data-part="${i}">${esc(p.lm)} <span class="small">${p.pg} págs</span></button>`).join('')}</div></details>`; }).join('')}</div>
+  <div class="card"><h2>Slides por área</h2><p class="muted small">Toca ✓ cuando termines de estudiar una slide; cuenta en tu avance.</p>${AREAS.map(a => {
+    const nd = a.parts.filter(p => deckDone(a.k, p)).length;
+    return `<details id="slides-${a.k}"><summary><i class="dot" style="--c:var(--a-${a.k})"></i>${esc(a.topic)} <span class="muted small">· ${esc(a.w)} · ${nd}/${a.parts.length} terminadas</span></summary>
+      <div class="decks">${a.parts.map((p, i) => { const on = deckDone(a.k, p); return `<span class="deck-item ${on ? 'done' : ''}"><button class="chip" data-slides="${a.k}" data-part="${i}">${esc(p.lm)} <span class="small">${p.pg} págs</span></button><button class="chip mark" data-mark="${a.k}" data-part="${i}" aria-pressed="${on}" aria-label="Terminada: ${esc(a.short)} ${esc(p.lm)}">✓</button></span>`; }).join('')}</div></details>`; }).join('')}</div>
   <div class="card"><h2>Reglas del plan</h2><ul class="small">${(window.PLAN_DATA.reglas || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>
   <div class="card"><h2>Este dispositivo</h2><button class="btn" data-act="logout">Salir y borrar la clave</button></div>`;
 }
@@ -233,9 +249,10 @@ function closeForm(){ closeSlides(); $('viewer').hidden = true; $('viewer').inne
 const PAGES = {hoy:pageToday, practicar:() => pagePractice(), avance:pageProgress, plan:pagePlan, material:pageMaterial};
 function render(){
   if (ui.page === 'practicar' && run) return renderRun();
-  const open = [...document.querySelectorAll('#app details[open] > summary')].map(s => s.textContent);
+  const name = s => s.parentNode.id || s.textContent;
+  const open = [...document.querySelectorAll('#app details[open] > summary')].map(name);
   $('app').innerHTML = PAGES[ui.page]();
-  document.querySelectorAll('#app details > summary').forEach(s => { if (open.includes(s.textContent)) s.parentNode.open = true; });
+  document.querySelectorAll('#app details > summary').forEach(s => { if (open.includes(name(s))) s.parentNode.open = true; });
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === ui.page));
   if (ui.page === 'avance') renderChart();
   if (ui.page === 'hoy') drawPomo();
@@ -322,6 +339,7 @@ function onClick(e){
   else if (d.cal){ ui.cal += Number(d.cal); ui.day = null; render(); }
   else if (d.day){ ui.day = d.day; render(); }
   else if (d.f){ ui.filter = d.f; render(); }
+  else if (d.mark) toggleDeck(d.mark, Number(d.part));
   else if (d.form) openForm(d.form);
   else if (d.slides) openSlides(d.slides, AREA_BY_K[d.slides].parts[d.part]);
   else onPracticeClick(d);

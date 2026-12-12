@@ -135,6 +135,16 @@ test('parcial reabierto sigue descontando tiempo; al agotarse se califica', () =
   assert.strictEqual(d.run(`log['par1-ex'].score`), 0);
   assert.strictEqual(d.run(`Object.keys(practice.exams[0].byArea).length`), 4);
 });
+test('terminar una slide marca sus tareas del plan y se puede quitar', () => {
+  const d = device(fakeGitHub()), i = lm => d.run(`AREA_BY_K.q.parts.indexOf(partOf('q', ${lm}))`);
+  d.run(`toggleDeck('q', ${i(7)})`);
+  assert.deepStrictEqual([...d.run(`Object.keys(done).sort()`)], ['q-lm7-s1', 'q-lm7-s2']);
+  assert.deepStrictEqual([...d.run(`lmsDone('q', 's')`)], [1, 11]);
+  d.run(`toggleDeck('q', ${i(7)})`);
+  assert.strictEqual(d.run(`Object.keys(done).length`), 0);
+  d.run(`toggleDeck('f', AREA_BY_K.f.parts.indexOf(partOf('f', 5)))`);
+  assert(d.run(`deckDone('f', partOf('f', 4))`) && d.run(`lmsDone('f', 's')[0]`) === 2);
+});
 test('error en «Por tema» regresa mañana como tarjeta, dentro de las 20', () => {
   const d = device(fakeGitHub(), {today:'2026-12-14'});
   d.run(`startTopic(['fi'], 10); choose((question(run.ids[0]).ans + 1) % 3)`);

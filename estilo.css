@@ -162,9 +162,15 @@ html:has(body.viewing),body.viewing{overscroll-behavior:none}   /* deslizar camb
   #viewer:has(.deck) .viewer-bar,.deck-bar{flex-direction:column;width:80px;padding:8px 6px;border:0;font-size:12px;text-align:center}
   #viewer:has(.deck) .viewer-bar span{display:flex;flex-direction:column;gap:6px}
   .viewer-bar .btn,.deck-bar .btn{min-width:0;width:68px;padding-inline:4px;text-align:center}
+  #viewer .viewer-bar #deckMark{font-size:11px;padding-inline:0}
   .deck-bar{flex-direction:column-reverse} .deck-bar .btn{height:34%}
   .deck-bar label span{display:block}
 }
 .decks{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.deck-item{display:inline-flex}
+.btn.done{border-color:var(--green);background:var(--green-bg);color:var(--green)}
+.deck-item .chip:first-child{border-radius:20px 0 0 20px;padding-right:9px}
+.deck-item .mark{border-radius:0 20px 20px 0;border-left:0;padding:5px 11px;color:var(--line);font-size:15px;line-height:1}
+.deck-item.done .chip{border-color:var(--green);background:var(--green-bg);color:var(--green)}
 #toast{position:fixed;z-index:50;left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom));max-width:520px;margin:0 auto;background:var(--accent);color:#fff;border-radius:14px;padding:11px 15px;font-size:13px;box-shadow:0 10px 28px rgba(0,0,0,.2)}
 #toast .btn{color:var(--accent);margin:0 0 0 8px}
