@@ -27,7 +27,7 @@ async function logout(){
   if (!confirm('¿Salir de este dispositivo? Se borran la clave y la copia local. Tu avance sigue en GitHub.')) return;
   if (Object.keys(store.dirty).length){ await push(); if (Object.keys(store.dirty).length && !confirm('Hay cambios sin subir y se perderían. ¿Salir de todos modos?')) return; }
   clearTimeout(store.timer);
-  [TOKEN_KEY, SYNC_KEY].forEach(k => localStorage.removeItem(k));
+  [TOKEN_KEY, SYNC_KEY, PLACE_KEY].forEach(k => localStorage.removeItem(k));
   await caches.delete(CONTENT_CACHE);
   location.reload();
 }
@@ -48,7 +48,7 @@ async function boot(){
     const [plan, cards, mocks] = have.map(x => JSON.parse(x.text));
     Object.assign(window, {PLAN_DATA:plan, CARD_DATA:cards, MOCK_DATA:mocks});
     document.body.classList.remove('locked');
-    for (const f of ['nucleo.js', 'vistas.js', 'practicar.js']) await script(f);
+    for (const f of ['nucleo.js', 'vistas.js', 'slides.js', 'practicar.js']) await script(f);
     start();
     if (fresh) refreshContent().then(changed => { if (changed) toast('Hay contenido nuevo. <button class="btn" onclick="location.reload()">Recargar</button>', 0); }, () => {});
   } catch (e) {

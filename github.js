@@ -13,7 +13,7 @@ async function gh(path, {method = 'GET', body, raw = false} = {}){
     body:body ? JSON.stringify(body) : undefined
   });
   if (!res.ok) throw new GhError(res.status);
-  return raw ? res.text() : res.json();
+  return raw === 'bytes' ? res.arrayBuffer() : raw ? res.text() : res.json();
 }
 /* Carpeta → {nombre: sha}. Una carpeta que todavía no existe está vacía. */
 async function ghList(dir){

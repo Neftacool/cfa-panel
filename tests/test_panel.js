@@ -43,7 +43,7 @@ function device(hub, {today = '2026-12-12'} = {}){
   ctx.window = ctx; ctx.window.scrollTo = () => {}; ctx.window.addEventListener = () => {};
   Object.assign(ctx, {PLAN_DATA:plan, CARD_DATA:cards, MOCK_DATA:mocks});
   vm.createContext(ctx);
-  for (const f of ['github.js', 'nucleo.js', 'vistas.js', 'practicar.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf-8'), ctx, {filename:f});
+  for (const f of ['github.js', 'nucleo.js', 'vistas.js', 'slides.js', 'practicar.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf-8'), ctx, {filename:f});
   return {ctx, storage, run:code => vm.runInContext(code, ctx), advance:secs => { now += secs * 1000; }, els};
 }
 const tests = [];
@@ -56,6 +56,14 @@ test('bancos: 669 preguntas, 3 opciones y una correcta; 1,176 ejercicios por tem
   assert(qs.every(q => q.opts.length === 3 && [0, 1, 2].includes(q.ans)));
   assert.strictEqual(new Set(qs.map(q => q.id)).size, 669);
   assert.strictEqual(cards.filter(c => c.t === 'm').length, 1176);
+});
+test('cada slide de la lista y de las tareas tiene su PDF en cfa-datos', () => {
+  const d = device(fakeGitHub()), have = new Set(fs.readdirSync(path.join(DATA, 'slides')));
+  const listed = [...d.run(`AREAS.flatMap(a => a.parts.map(p => slideFile(a.k, p)))`)];
+  assert.deepStrictEqual(listed.slice().sort(), [...have].sort());
+  const tasks = [...d.run(`ALL.map(t => actionFor(t)).filter(a => a && a.type === 'slides' && a.lm).map(a => { const p = partOf(a.area, a.lm); return p ? slideFile(a.area, p) : a.area + a.lm; })`)];
+  assert(tasks.length > 100 && tasks.every(f => have.has(f)));
+  assert.strictEqual(d.run(`partOf('f', 5).lm`), 'LM4-LM5');
 });
 test('cada tarea de ejercicio o formulario del 12 dic al 22 feb abre lo que le toca', () => {
   const d = device(fakeGitHub());

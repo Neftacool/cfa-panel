@@ -209,10 +209,8 @@ function pageMaterial(){
   const keys = ['maestro', ...AREA_KEYS, 'baii', 'trampas'];
   return `<div class="card"><h2>Formularios</h2><div class="chips">${keys.map(k => `<button class="chip ${ui.form === k ? 'on' : ''}" data-form="${k}">${esc(formName(k))}</button>`).join('')}</div></div>
   <div class="card"><h2>Slides por área</h2>${AREAS.map(a => {
-    const path = `0. CURSO CFA L1 2027/2. SLIDES/${a.folder}/`;
     return `<details id="slides-${a.k}"><summary><i class="dot" style="--c:var(--a-${a.k})"></i>${esc(a.topic)} <span class="muted small">· ${esc(a.w)} · ${a.lms} LMs</span></summary>
-      <ul class="small">${a.parts.map(p => `<li>${esc(p.p)} · ${esc(p.lm)} (${p.pg} págs)</li>`).join('')}</ul>
-      <p class="path">${esc(path)}</p><button class="btn" data-copy="${esc(path)}">📁 Copiar ruta</button></details>`; }).join('')}</div>
+      <div class="decks">${a.parts.map((p, i) => `<button class="chip" data-slides="${a.k}" data-part="${i}">${esc(p.lm)} <span class="small">${p.pg} págs</span></button>`).join('')}</div></details>`; }).join('')}</div>
   <div class="card"><h2>Reglas del plan</h2><ul class="small">${(window.PLAN_DATA.reglas || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>
   <div class="card"><h2>Este dispositivo</h2><button class="btn" data-act="logout">Salir y borrar la clave</button></div>`;
 }
@@ -229,7 +227,7 @@ async function openForm(k){
   frame.title = formName(k); frame.srcdoc = have.text;
   box.appendChild(frame); box.hidden = false; document.body.classList.add('viewing');
 }
-function closeForm(){ $('viewer').hidden = true; $('viewer').innerHTML = ''; document.body.classList.remove('viewing'); ui.form = null; }
+function closeForm(){ closeSlides(); $('viewer').hidden = true; $('viewer').innerHTML = ''; document.body.classList.remove('viewing'); ui.form = null; }
 
 /* ---------- navegación ---------- */
 const PAGES = {hoy:pageToday, practicar:() => pagePractice(), avance:pageProgress, plan:pagePlan, material:pageMaterial};
@@ -251,7 +249,7 @@ function openTask(k){
   if (!a) return false;
   const weakest = n => weakAreas()[n ? n - 1 : 0];
   if (a.type === 'form'){ if (a.forms.length > 1){ go('material'); toast('Abre: ' + a.forms.map(formName).join(' y ')); } else { go('material'); openForm(a.forms[0]); } }
-  else if (a.type === 'slides'){ go('material'); const el = $('slides-' + (a.area || weakest(a.weak))); if (el){ el.open = true; el.scrollIntoView(); } }
+  else if (a.type === 'slides'){ go('material'); if (a.lm) openSlides(a.area, partOf(a.area, a.lm)); const el = $('slides-' + (a.area || weakest(a.weak))); if (el){ el.open = true; el.scrollIntoView(); } }
   else if (a.type === 'dominio'){ go('avance'); $('dominio').scrollIntoView(); }
   else {
     go('practicar');
@@ -305,7 +303,7 @@ function pomoToggle(){
 function pomoReset(){ if (pomo.timer){ creditFocus(); clearInterval(pomo.timer); } Object.assign(pomo, {timer:null, phase:'focus', left:FOCUS, credited:0}); drawPomo(); }
 
 /* ---------- eventos ---------- */
-const ACTS = {pomo:pomoToggle, pomoReset, logout:() => logout(), closeForm:() => { closeForm(); render(); }, resume:() => { go('practicar'); resumeExam(); }};
+const ACTS = {pomo:pomoToggle, pomoReset, logout:() => logout(), closeForm:() => { closeForm(); render(); }, prevSlide:() => turnSlide(-1), nextSlide:() => turnSlide(1), resume:() => { go('practicar'); resumeExam(); }};
 function onClick(e){
   const b = e.target.closest('button, [data-nav]');
   if (!b) return;
@@ -325,17 +323,19 @@ function onClick(e){
   else if (d.day){ ui.day = d.day; render(); }
   else if (d.f){ ui.filter = d.f; render(); }
   else if (d.form) openForm(d.form);
-  else if (d.copy) navigator.clipboard.writeText(d.copy).then(() => toast('Ruta copiada.'), () => toast('No se pudo copiar; selecciona la ruta.'));
+  else if (d.slides) openSlides(d.slides, AREA_BY_K[d.slides].parts[d.part]);
   else onPracticeClick(d);
 }
 function onChange(e){
   const d = e.target.dataset;
-  if (d.key){ setCompleted(d.key, e.target.checked); render(); }
+  if (e.target.id === 'deckPage') showSlide(Number(e.target.value));
+  else if (d.key){ setCompleted(d.key, e.target.checked); render(); }
   else if (d.score !== undefined){ setScore(d.score, e.target.value); render(); }
 }
 
 function start(){
   loadLocal();
+  startSlides();
   document.addEventListener('click', onClick);
   document.addEventListener('change', onChange);
   document.addEventListener('input', e => { if (e.target.id === 'search'){ ui.query = e.target.value; $('monthList').innerHTML = monthList(); } });

@@ -1,0 +1,93 @@
+/* Visor de slides: baja el PDF privado al abrirlo, una página a la vez, y recuerda dónde ibas en este dispositivo. */
+'use strict';
+const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/';
+const PLACE_KEY = 'cfa_slides';
+const slideFile = (a, part) => `${a}-${part.p.replace(/\D/g, '').padStart(2, '0')}.pdf`;
+/* «LM4-LM5» cubre del 4 al 5 */
+function partOf(a, lm){
+  return AREA_BY_K[a].parts.find(p => { const n = p.lm.match(/\d+/g).map(Number); return lm >= n[0] && lm <= n[n.length - 1]; });
+}
+const places = () => { try { return JSON.parse(localStorage.getItem(PLACE_KEY)) || {}; } catch (e) { return {}; } };
+
+/* Con internet usa siempre la versión vigente; sin internet, la última que se abrió aquí */
+async function slidePdf(file){
+  const path = 'contenido/slides/' + file, box = await caches.open(CONTENT_CACHE), hit = await box.match(cacheUrl(path));
+  let sha = null;
+  try { sha = (await ghList('contenido/slides'))[file]; } catch (e) { if (!hit) throw e; }
+  if (hit && (!sha || hit.headers.get('x-sha') === sha)) return hit.blob();
+  const blob = new Blob([await gh(path, {raw:'bytes'})], {type:'application/pdf'});
+  await box.put(cacheUrl(path), new Response(blob, {headers:{'x-sha':sha || '', 'Content-Type':'application/pdf'}}));
+  return blob;
+}
+
+let deck = null;   // {file, doc, page, url, job}
+async function openSlides(a, part){
+  closeForm();
+  const file = slideFile(a, part), mine = deck = {file, page:1}, box = $('viewer');
+  box.innerHTML = `<div class="viewer-bar"><b>${esc(AREA_BY_K[a].short)} · ${esc(part.lm)}</b><span><a class="btn" id="deckPdf" target="_blank" rel="noopener" hidden>PDF</a> <button class="btn" data-act="closeForm">Cerrar ✕</button></span></div>
+    <div class="deck" id="deck"><p class="muted">Abriendo…</p></div>
+    <div class="deck-bar"><button class="btn" data-act="prevSlide" aria-label="Anterior">‹</button><label><input id="deckPage" type="number" min="1" inputmode="numeric" aria-label="Página"> <span id="deckTotal"></span></label><button class="btn primary" data-act="nextSlide" aria-label="Siguiente">›</button></div>`;
+  box.hidden = false; document.body.classList.add('viewing');
+  try {
+    const [pdfjs, blob] = await Promise.all([import(PDFJS + 'pdf.min.mjs'), slidePdf(file)]);
+    pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
+    const doc = await pdfjs.getDocument({data:await blob.arrayBuffer(), isEvalSupported:false}).promise;
+    if (deck !== mine) return doc.destroy();
+    deck.doc = doc; deck.url = URL.createObjectURL(blob);
+    $('deckPdf').href = deck.url; $('deckPdf').hidden = false; $('deckTotal').textContent = 'de ' + doc.numPages;
+    await showSlide(places()[file] || 1);
+  } catch (e) {
+    if (deck === mine) $('deck').innerHTML = `<p class="muted">${e.status === 404 ? 'Este PDF no está en cfa-datos.' : 'No se pudo abrir. Revisa tu conexión: sin internet solo se ven las slides que ya abriste en este dispositivo.'}</p>`;
+  }
+}
+async function showSlide(n){
+  const d = deck;
+  if (!d || !d.doc) return;
+  d.page = Math.max(1, Math.min(d.doc.numPages, Math.round(n) || 1));
+  $('deckPage').value = d.page;
+  localStorage.setItem(PLACE_KEY, JSON.stringify(Object.assign(places(), {[d.file]:d.page})));
+  if (d.job) d.job.cancel();
+  const want = d.page, page = await d.doc.getPage(want), box = $('deck');
+  if (deck !== d || d.page !== want) return;
+  const unit = page.getViewport({scale:1}), scale = Math.min(box.clientWidth / unit.width, box.clientHeight / unit.height);
+  const view = page.getViewport({scale}), dpr = Math.max(2, window.devicePixelRatio || 1);   // al menos 2x: nítida al acercar con los dedos
+  const canvas = document.createElement('canvas'), sheet = document.createElement('div');
+  canvas.width = Math.round(view.width * dpr); canvas.height = Math.round(view.height * dpr);
+  sheet.className = 'sheet'; sheet.style.cssText = `width:${view.width}px;height:${view.height}px`; sheet.appendChild(canvas);
+  const job = d.job = page.render({canvasContext:canvas.getContext('2d'), viewport:page.getViewport({scale:scale * dpr})});
+  try { await job.promise; } catch (e) { if (e.name === 'RenderingCancelledException') return; throw e; }
+  const links = await page.getAnnotations();
+  if (deck !== d || d.page !== want) return;
+  links.filter(l => l.subtype === 'Link' && (l.dest || l.url)).forEach(l => {
+    const [x1, y1, x2, y2] = view.convertToViewportRectangle(l.rect), el = document.createElement('a');
+    el.style.cssText = `left:${Math.min(x1, x2)}px;top:${Math.min(y1, y2)}px;width:${Math.abs(x2 - x1)}px;height:${Math.abs(y2 - y1)}px`;
+    if (l.url){ el.href = l.url; el.target = '_blank'; el.rel = 'noopener'; }
+    else { el.href = '#'; el.onclick = async e => { e.preventDefault(); const to = typeof l.dest === 'string' ? await d.doc.getDestination(l.dest) : l.dest; if (to) showSlide(await d.doc.getPageIndex(to[0]) + 1); }; }
+    sheet.appendChild(el);
+  });
+  box.replaceChildren(sheet);
+}
+const turnSlide = by => { if (deck && deck.doc && deck.page + by >= 1 && deck.page + by <= deck.doc.numPages) return showSlide(deck.page + by); };
+function closeSlides(){
+  if (!deck) return;
+  if (deck.doc) deck.doc.destroy();
+  if (deck.url) URL.revokeObjectURL(deck.url);
+  deck = null;
+}
+function startSlides(){
+  document.addEventListener('keydown', e => {
+    if (!deck || e.target.tagName === 'INPUT') return;
+    const by = {ArrowRight:1, PageDown:1, ' ':1, ArrowLeft:-1, PageUp:-1}[e.key];
+    if (by){ e.preventDefault(); turnSlide(by); } else if (e.key === 'Escape') ACTS.closeForm();
+  });
+  let x0 = null, y0 = 0;
+  const zoomed = () => window.visualViewport && visualViewport.scale > 1.05;   // con zoom, el dedo mueve la slide
+  document.addEventListener('touchstart', e => { x0 = deck && e.touches.length === 1 && !zoomed() && e.target.closest('#deck') ? e.touches[0].clientX : null; y0 = e.touches[0].clientY; }, {passive:true});
+  document.addEventListener('touchend', e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) turnSlide(dx < 0 ? 1 : -1);
+  }, {passive:true});
+  let rz = null;
+  window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (deck && deck.doc) showSlide(deck.page); }, 150); });
+}
