@@ -103,21 +103,21 @@ function renderChart(){
   svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
   svg.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
 }
-/* Un LM está leído cuando todos sus bloques de slides están marcados */
-function slidesRead(a){
-  const lms = new Map(), re = new RegExp(`^${a}-lm(\\d+)-s\\d*$`);
+/* LMs terminados: kind 's' (slides, todos sus bloques) o 'p' (ejercicios) */
+function lmsDone(a, kind){
+  const lms = new Map(), re = new RegExp(`^${a}-lm(\\d+)-${kind}\\d*$`);
   ALL.forEach(t => { const m = t.k.match(re); if (m) lms.set(m[1], lms.get(m[1]) !== false && !!done[t.k]); });
   return lms.size ? `${[...lms.values()].filter(Boolean).length} de ${lms.size} LMs` : '—';
 }
 function mastery(){
   const rows = AREAS.map(a => {
     const scores = taskScores(a.k).map(o => o.v), avg = mean(scores), acc = cardState.acc[a.k], last = lastMock(a.k), weak = weakLms(a.k);
-    return `<tr><td><i class="dot" style="--c:var(--a-${a.k})"></i>${esc(a.short)}</td><td>${slidesRead(a.k)}</td>
-      <td>${avg === null ? '—' : Math.round(avg) + '%' + (avg < 70 ? ' ⚠️' : '')}</td><td>${last ? last.pct + '%' : '—'}</td>
+    return `<tr><td><i class="dot" style="--c:var(--a-${a.k})"></i>${esc(a.short)}</td><td>${lmsDone(a.k, 's')}</td><td>${lmsDone(a.k, 'p')}</td>
+      <td>${avg === null ? '—' : Math.round(avg) + '%' + (avg < 70 ? ' ⚠️' : '')}</td><td>${last ? last.pct + '%' : done[a.k + '-mock'] ? 'Hecho ✓' : '—'}</td>
       <td>${acc && acc[1] ? Math.round(100 * acc[0] / acc[1]) + '% de ' + acc[1] : '—'}</td>
       <td>${weak.map(([lm, p]) => `LM${lm} (${p}%)`).join(', ') || '—'}</td></tr>`;
   }).join('');
-  return `<div class="scroll"><table><tr><th>Área</th><th>Slides leídas</th><th>Registrado</th><th>Último mock</th><th>Tarjetas</th><th>LMs &lt;70%</th></tr>${rows}</table></div>`;
+  return `<div class="scroll"><table><tr><th>Área</th><th>Slides leídas</th><th>Ejercicios</th><th>Registrado</th><th>Último mock</th><th>Tarjetas</th><th>LMs &lt;70%</th></tr>${rows}</table></div>`;
 }
 function examHistory(){
   if (!practice.exams.length) return '<p class="muted">Aún no hay exámenes registrados.</p>';
