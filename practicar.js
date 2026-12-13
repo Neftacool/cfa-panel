@@ -36,7 +36,7 @@ function mockTask(a, today){
 
 /* ---------- tarjetas (20 al día) ---------- */
 const INTERVALS = [3, 7, 14, 30], MOCK_DAYS = ['2027-01-30', '2027-02-06', '2027-02-13', '2027-02-20'];
-const unlocked = c => c.lm ? !!done[`${c.a}-lm${c.lm}-p`] : Object.keys(done).some(k => new RegExp(`^${c.a}-lm\\d+-p$`).test(k));
+const unlocked = c => !!done[`${c.a}-lm${c.lm}-p`];   // solo lo que ya estudió: la Practice de ese LM
 /* Un error de mock repasado también es tarjeta: se arma con la pregunta del mock */
 function cardItem(id){
   const q = MOCKQ.get(id);
@@ -101,10 +101,10 @@ function cardsView(){
   const grades = (list) => list.map(([g, l], i) => `<button class="btn ${i ? '' : 'primary'}" data-grade="${g}">${l}</button>`).join('');
   let body, actions = '';
   if (c.t === 'm'){
-    body = `<p class="stem">${money(c.q)}</p>${c.o.map((o, i) => `<button class="opt ${!shown ? '' : i === c.c ? 'good' : i === answered.choice ? 'bad' : ''}" data-opt="${i}" ${shown ? 'disabled' : ''}><b>${LETTERS[i]}</b><span>${money(o)}</span></button>`).join('')}`;
+    body = `<div class="stem">${money(c.q)}</div>${c.o.map((o, i) => `<button class="opt ${!shown ? '' : i === c.c ? 'good' : i === answered.choice ? 'bad' : ''}" data-opt="${i}" ${shown ? 'disabled' : ''}><b>${LETTERS[i]}</b><span>${money(o)}</span></button>`).join('')}`;
     if (shown){ body += `<div class="exp">${money(c.e)}</div>${c.calc ? `<div class="calc"><b>BA II Plus</b><br>${c.calc}</div>` : ''}`; actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
   } else {
-    body = `<p class="muted small">${esc(c.h)}</p><p class="stem">${money(c.q)}</p>`;
+    body = `<p class="muted small">${esc(c.h)}</p><div class="stem">${money(c.q)}</div>`;
     if (shown){ body += `<div class="exp">${money(c.e)}</div>`; actions = grades([['knew', 'La sabía'], ['guess', 'Adiviné'], ['wrong', 'No la sabía']]); }
     else actions = '<button class="btn primary" data-opt="0">Ver respuesta</button>';
   }
@@ -330,7 +330,7 @@ function wrongList(x){
     const q = question(id), a = x.mine[j];
     if (!q || (a === null && q.mock && !mockDone(q.area))) return '';   // lo que no contestó de un área protegida no se muestra
     return `<div class="card"><p class="muted small">${tag(AREA_BY_K[q.area].short, `var(--a-${q.area})`)}LM${q.lm}${q.los ? ' · ' + esc(q.los) : ''} · ${a === null ? 'sin contestar' : 'elegiste ' + LETTERS[a]} · correcta ${LETTERS[q.ans]}</p>
-      <p class="stem">${money(q.q)}</p>${q.opts.map((o, k) => `<p class="ro ${k === q.ans ? 'good' : ''}">${LETTERS[k]}. ${money(o)}</p>`).join('')}${solution(q, a)}</div>`;
+      <div class="stem">${money(q.q)}</div>${q.opts.map((o, k) => `<p class="ro ${k === q.ans ? 'good' : ''}">${LETTERS[k]}. ${money(o)}</p>`).join('')}${solution(q, a)}</div>`;
   }).join('');
 }
 function resultView(){
@@ -359,7 +359,7 @@ function renderRun(){
     <p class="muted small">Question ${run.i + 1} of ${run.ids.length}${run.mode === 'examen' ? '' : ` · ${esc(AREA_BY_K[q.area].short)}${q.lm ? ` · LM${q.lm} ${esc(lmName(q.area, q.lm))}` : ''}${q.los ? ' · ' + esc(q.los) : ''}`}</p>
     <div class="meter"><i style="width:${100 * answeredN / run.ids.length}%"></i></div>
     ${run.paused ? '<p class="stem">En pausa. Las preguntas se muestran al seguir.</p>' : `
-    <p class="stem">${money(q.q)}</p>
+    <div class="stem">${money(q.q)}</div>
     ${q.opts.map((o, k) => `<button class="opt ${shown ? (k === q.ans ? 'good' : k === a ? 'bad' : '') : a === k ? 'sel' : ''}" data-pick="${k}" ${shown ? 'disabled' : ''}><b>${LETTERS[k]}</b><span>${money(o)}</span></button>`).join('')}
     ${shown ? solution(q, a) : ''}
     <div class="row between"><button class="btn" data-act="prev" ${run.i ? '' : 'disabled'}>←</button>

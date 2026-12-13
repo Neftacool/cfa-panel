@@ -28,7 +28,7 @@ function fakeGitHub(){
   };
 }
 function device(hub, {today = '2026-12-12'} = {}){
-  const storage = {}, el = () => ({innerHTML:'', textContent:'', hidden:true, value:'', classList:{toggle(){}, add(){}, remove(){}}, scrollIntoView(){}, querySelectorAll:() => []});
+  const storage = {}, el = () => ({innerHTML:'', textContent:'', hidden:true, value:'', classList:{toggle(){}, add(){}, remove(){}}, style:{setProperty(k, v){ this[k] = v; }}, scrollIntoView(){}, querySelectorAll:() => []});
   const els = {};
   const RealDate = Date;
   let now = new RealDate(today + 'T10:00:00').getTime();
@@ -56,6 +56,26 @@ test('bancos: 669 preguntas, 3 opciones y una correcta; 1,176 ejercicios por tem
   assert(qs.every(q => q.opts.length === 3 && [0, 1, 2].includes(q.ans)));
   assert.strictEqual(new Set(qs.map(q => q.id)).size, 669);
   assert.strictEqual(cards.filter(c => c.t === 'm').length, 1176);
+});
+test('tarjetas: cada una se entiende sola y pertenece a un LM del plan', () => {
+  const d = device(fakeGitHub()), seen = new Set();
+  const tasks = new Set([...d.run(`ALL.map(t => t.k)`)]);
+  for (const c of cards){
+    assert(tasks.has(`${c.a}-lm${c.lm}-p`), `${c.id}: sin Practice de LM${c.lm}`);
+    const words = c.q.replace(/<[^>]+>/g, ' ').replace(/\$[^$]*\$/g, ' ').trim().split(/\s+/);
+    if (c.t === 'f') assert(words.length >= 3, `${c.id}: solo trae una etiqueta: ${c.q}`);
+    const key = c.q + (c.o || []).join('|');
+    assert(!seen.has(key), `${c.id}: pregunta repetida`); seen.add(key);
+  }
+  assert(/<table>.*>60<.*<\/table>/.test(cards.find(c => c.id === 'q6-8dd543d9a2').q));
+  assert(!cards.some(c => /^(Using the table|The same|The exporter)|two roasters above|that note/.test(c.q)));
+});
+test('tarjetas nuevas: solo de LMs con su Practice hecha', () => {
+  const d = device(fakeGitHub());
+  d.run(`['c-lm1-p', 'c-lm2-p'].forEach(k => { done[k] = true; })`);
+  assert.deepStrictEqual([...new Set(d.run(`CARDS.filter(unlocked).map(c => c.a + c.lm)`))].sort(), ['c1', 'c2']);
+  const s = [...d.run(`buildSession('2026-12-14').map(id => { const c = cardItem(id); return c.a + c.lm; })`)];
+  assert(s.length === 20 && s.every(x => ['c1', 'c2'].includes(x)));
 });
 test('cada slide de la lista y de las tareas tiene su PDF en cfa-datos', () => {
   const d = device(fakeGitHub()), have = new Set(fs.readdirSync(path.join(DATA, 'slides')));
@@ -277,6 +297,17 @@ test('reloj flotante: fuera de Hoy, no en exámenes; reiniciar deja la misma ron
   assert.deepStrictEqual([d.run(`pomo.left`), d.run(`!!pomo.timer`), d.run(`JSON.stringify(pomo.parts)`)], [3000, false, parts]);
   d.run(`startMock('c', 'examen'); drawFloat()`);
   assert.strictEqual(d.run(`$('float').hidden`), true);
+});
+test('reloj flotante: se queda donde se suelta, dentro de la pantalla, y aparte en slides y páginas', () => {
+  const d = device(fakeGitHub());
+  assert.deepStrictEqual({...d.run(`floatSpot(6, 6, 100, 40, 412, 892)`)}, {x:0, y:0});
+  assert.deepStrictEqual({...d.run(`floatSpot(156, 426, 100, 40, 412, 892)`)}, {x:.5, y:.5});
+  assert.deepStrictEqual({...d.run(`floatSpot(-50, 5000, 100, 40, 412, 892)`)}, {x:0, y:1});
+  d.storage['cfa-reloj'] = JSON.stringify({slides:{x:.25, y:.75}});
+  d.els.viewer = {hidden:false};
+  d.run(`startRound(); ui.page = 'material'; drawFloat()`);
+  assert.deepStrictEqual([d.els.float.style['--x'], d.els.float.style['--y']], [.25, .75]);
+  assert.strictEqual(d.run(`$('viewer').hidden = true; floatPlaces()[floatView()]`), undefined);
 });
 test('unión: conserva las marcas de ambos y respeta las quitadas', () => {
   const d = device(fakeGitHub());

@@ -130,7 +130,9 @@ th,td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--line)
 .cell.now{border:2px solid var(--accent)} .cell.sel{background:var(--soft)}
 .cell:disabled{background:var(--surface-2)}
 
-.stem{font-size:15.5px;font-weight:600;margin:8px 0 12px}
+.stem{font-size:15.5px;font-weight:600;margin:8px 0 12px;overflow-x:auto;overflow-y:hidden}
+.stem table{width:auto;margin:10px 0;font-weight:400;font-size:13.5px}
+.stem th,.stem td{padding:6px 12px 6px 0;white-space:nowrap} .stem td,.stem tr:first-child th{text-align:right} .stem tr:first-child th:first-child{text-align:left}
 .opt{display:flex;gap:10px;width:100%;text-align:left;border:1.5px solid var(--line);background:var(--surface);border-radius:12px;padding:11px 12px;margin-bottom:8px}
 .opt span{min-width:0} .opt b{color:var(--accent-2)}
 .opt.sel{border-color:var(--accent);background:var(--soft)}
@@ -184,6 +186,9 @@ html:has(body.viewing),body.viewing{overscroll-behavior:none}   /* deslizar camb
 .lm-row.on{border-color:var(--accent);background:var(--soft)} .lm-row small{white-space:nowrap;color:var(--muted)}
 #float{position:fixed;z-index:45;right:10px;bottom:calc(76px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:4px;background:var(--accent);color:#fff;border-radius:30px;padding:5px 8px;box-shadow:0 8px 22px rgba(0,0,0,.28)}
 #float[hidden]{display:none}
+/* Se puede arrastrar (bindFloat): --x y --y van de 0 a 1 y nunca lo sacan de la pantalla */
+#float{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+#float.moved{left:calc(6px + var(--x)*(100% - 12px))!important;top:calc(6px + var(--y)*(100% - 12px))!important;right:auto!important;bottom:auto!important;width:max-content;transform:translate(calc(var(--x)*-100%),calc(var(--y)*-100%))}
 #float button{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:20px;min-width:36px;height:36px;padding:0 10px;font-size:13px;font-weight:700}
 #float .time{background:none;font-size:15px;font-variant-numeric:tabular-nums}
 @media (min-width:760px){#float{bottom:16px}}

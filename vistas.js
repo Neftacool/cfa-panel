@@ -372,11 +372,50 @@ function drawFloat(){
   const exam = run && !run.over && run.limit && MOCK_KINDS.includes(run.kind);
   box.hidden = pomo.phase === 'idle' || !!exam || (ui.page === 'hoy' && $('viewer').hidden);
   if (box.hidden){ box.innerHTML = ''; return; }
+  if (!floatGrab) placeFloat(floatPlaces()[floatView()]);
   const btn = (act, label, name, cls = 'ctl') => `<button class="${cls}" data-act="${act}" aria-label="${name}">${label}</button>`;
   const icon = pomo.phase === 'ask' ? '⏰' : pomo.phase === 'rest' ? '☕' : '🎯';
   box.innerHTML = `<button class="time" data-act="goHoy" aria-label="Ir a Hoy">${icon} <b id="floatTime">${pomoClock()}</b></button>${
     pomo.phase === 'ask' ? btn('roundDone', 'Hecha ✓', 'Hecha', 'ask') + btn('roundMiss', 'Me faltó', 'Me faltó', 'ask')
       : btn('pomo', pomo.timer ? '⏸' : '▶', pomo.timer ? 'Pausar' : 'Seguir')}${btn('pomoReset', '↺', 'Reiniciar la ronda')}`;
+}
+/* El reloj se arrastra a donde estorbe menos. Su lugar se guarda como fracción del espacio libre (0 a 1),
+   así sirve igual al girar el celular; las slides y las demás páginas guardan cada una el suyo. */
+const FLOAT_KEY = 'cfa-reloj', FLOAT_GAP = 6;   // 6 px: mismo margen que #float.moved en estilo.css
+let floatGrab = null;
+const floatPlaces = () => { try { return JSON.parse(localStorage.getItem(FLOAT_KEY)) || {}; } catch (e) { return {}; } };
+const floatView = () => $('viewer').hidden ? 'paginas' : 'slides';
+function floatSpot(left, top, w, h, W, H){
+  const part = (at, free) => free > 0 ? Math.min(1, Math.max(0, (at - FLOAT_GAP) / free)) : 0;
+  return {x:part(left, W - w - 2 * FLOAT_GAP), y:part(top, H - h - 2 * FLOAT_GAP)};
+}
+function placeFloat(spot){
+  const box = $('float');
+  box.classList.toggle('moved', !!spot);
+  if (spot){ box.style.setProperty('--x', spot.x); box.style.setProperty('--y', spot.y); }
+}
+function bindFloat(){
+  const box = $('float');
+  box.addEventListener('pointerdown', e => {
+    if (e.button || !e.isPrimary) return;
+    const r = box.getBoundingClientRect();
+    floatGrab = {dx:e.clientX - r.left, dy:e.clientY - r.top, x:e.clientX, y:e.clientY, spot:null};
+  });
+  window.addEventListener('pointermove', e => {
+    const g = floatGrab;
+    if (!g || !e.isPrimary || (!g.spot && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 8)) return;   // menos de 8 px es un toque
+    const page = document.documentElement;
+    g.spot = floatSpot(e.clientX - g.dx, e.clientY - g.dy, box.offsetWidth, box.offsetHeight, page.clientWidth, page.clientHeight);
+    placeFloat(g.spot);
+  });
+  const drop = () => {
+    const g = floatGrab;
+    if (g && g.spot) localStorage.setItem(FLOAT_KEY, JSON.stringify(Object.assign(floatPlaces(), {[floatView()]:g.spot})));
+    setTimeout(() => { floatGrab = null; }, 0);   // el clic llega justo después de soltar
+  };
+  window.addEventListener('pointerup', drop);
+  window.addEventListener('pointercancel', drop);
+  box.addEventListener('click', e => { if (floatGrab && floatGrab.spot){ e.stopPropagation(); e.preventDefault(); } }, true);   // arrastrar no pulsa botones
 }
 function drawPomo(){
   const el = $('pomo');
@@ -500,6 +539,7 @@ function start(){
   loadPomo();
   startSlides();
   document.addEventListener('click', onClick);
+  bindFloat();
   document.addEventListener('change', onChange);
   document.addEventListener('input', e => { if (e.target.id === 'search'){ ui.query = e.target.value; $('monthList').innerHTML = monthList(); } });
   window.addEventListener('popstate', () => { closeForm(); ui.page = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'hoy'; render(); });
