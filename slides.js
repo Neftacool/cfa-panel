@@ -31,21 +31,20 @@ async function slidePdf(file){
   return blob;
 }
 
-let deck = null;   // {file, doc, page, url, job}
+let deck = null;   // {file, doc, page, job}
 async function openSlides(a, part, range){
   closeForm();
   const file = slideFile(a, part), mine = deck = {file, page:1}, box = $('viewer');
-  box.innerHTML = `<div class="viewer-bar"><b>${esc(AREA_BY_K[a].short)} · ${esc(part.lm)}</b><span><button class="btn ${deckDone(a, part) ? 'done' : ''}" id="deckMark" data-mark="${a}" data-part="${AREA_BY_K[a].parts.indexOf(part)}">${markLabel(a, part)}</button> <button class="btn" data-act="fullDeck" aria-label="Pantalla completa">⛶</button> <a class="btn" id="deckPdf" target="_blank" rel="noopener" hidden>PDF</a> <button class="btn" data-act="closeForm">Cerrar ✕</button></span></div>
+  box.innerHTML = `<div class="viewer-bar"><b>${esc(AREA_BY_K[a].short)} · ${esc(part.lm)}</b><span><button class="btn ${deckDone(a, part) ? 'done' : ''}" id="deckMark" data-mark="${a}" data-part="${AREA_BY_K[a].parts.indexOf(part)}">${markLabel(a, part)}</button> <button class="btn" data-act="fullDeck" aria-label="Pantalla completa">⛶</button> <button class="btn" data-act="closeForm">Cerrar ✕</button></span></div>
     <div class="deck" id="deck"><p class="muted">Abriendo…</p></div>
     <div class="deck-bar"><button class="btn" data-act="prevSlide" aria-label="Anterior">‹</button><label><input id="deckPage" type="number" min="1" inputmode="numeric" aria-label="Página"> <span id="deckTotal"></span></label><button class="btn primary" data-act="nextSlide" aria-label="Siguiente">›</button></div>`;
-  box.hidden = false; document.body.classList.add('viewing'); drawFloat();
+  box.hidden = false; document.body.classList.add('viewing'); drawFloat(); saveLast();
   try {
     const [pdfjs, blob] = await Promise.all([import(PDFJS + 'pdf.min.mjs'), slidePdf(file)]);
     pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
     const doc = await pdfjs.getDocument({data:await blob.arrayBuffer(), isEvalSupported:false}).promise;
     if (deck !== mine) return doc.destroy();
-    deck.doc = doc; deck.url = URL.createObjectURL(blob);
-    $('deckPdf').href = deck.url; $('deckPdf').hidden = false; $('deckTotal').textContent = 'de ' + doc.numPages;
+    deck.doc = doc; $('deckTotal').textContent = 'de ' + doc.numPages;
     const last = places()[file] || 1;   // si ya vas dentro del rango de la ronda, sigue donde ibas
     await showSlide(range && (last < range[0] || last > range[1]) ? range[0] : last);
   } catch (e) {
@@ -80,46 +79,62 @@ async function showSlide(n){
   box.replaceChildren(sheet);
 }
 const turnSlide = by => { if (deck && deck.doc && deck.page + by >= 1 && deck.page + by <= deck.doc.numPages) return showSlide(deck.page + by); };
-/* Solo la slide. El iPhone no deja ocultar el navegador: ahí se quitan las barras del panel */
+/* Solo la slide. El iPhone no deja ocultar el navegador: ahí se quitan las barras del panel.
+   Se sale únicamente con la ✕, con Escape o deslizando desde la orilla hacia el centro. En el celular ese gesto es el «atrás»
+   del sistema: al entrar se agrega un paso al historial para que «atrás» quite la pantalla completa y no cierre la slide. */
+const isFull = () => document.body.classList.contains('full');
+const EDGE = 24;        // ancho de la orilla, en px
+let skipBack = false;   // el «atrás» que hace el propio panel al salir
 function setFull(on){
+  if (on === isFull()) return;
   const cl = document.body.classList, root = document.documentElement;
   cl.toggle('full', on); cl.remove('controls');
+  if (on) history.pushState({full:true}, '');
+  else if (history.state && history.state.full){ skipBack = true; history.back(); }
   try {
     if (on && root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen().catch(() => {});
     if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   } catch (e) {}
   if (deck && deck.doc) setTimeout(() => { if (deck) showSlide(deck.page); }, 60);
 }
-/* En pantalla completa: los lados pasan de página y el centro muestra u oculta los botones */
+/* «Atrás» dentro de pantalla completa solo sale de ella; devuelve true si ya quedó atendido */
+function backInFull(){
+  if (skipBack){ skipBack = false; return true; }
+  if (!isFull()) return false;
+  setFull(false); return true;
+}
+/* En pantalla completa: los lados pasan de página y el centro muestra u oculta la barra de páginas */
 function tapDeck(e){
-  if (!document.body.classList.contains('full') || !e.target.closest('#deck') || e.target.closest('a')) return;
+  if (!isFull() || !e.target.closest('#deck') || e.target.closest('a')) return;
   if (window.visualViewport && visualViewport.scale > 1.05) return;
   const x = e.clientX / window.innerWidth;
   if (x < .3) turnSlide(-1); else if (x > .7) turnSlide(1); else document.body.classList.toggle('controls');
 }
 function closeSlides(){
-  if (document.body.classList.contains('full')) setFull(false);
+  setFull(false);
   if (!deck) return;
   if (deck.doc) deck.doc.destroy();
-  if (deck.url) URL.revokeObjectURL(deck.url);
   deck = null;
 }
 function startSlides(){
   document.addEventListener('click', tapDeck);
-  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('full')) setFull(false); });
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) setFull(false); });
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && isFull()) return setFull(false);
     if (!deck || e.target.tagName === 'INPUT') return;
     const by = {ArrowRight:1, PageDown:1, ' ':1, ArrowLeft:-1, PageUp:-1}[e.key];
-    if (by){ e.preventDefault(); turnSlide(by); } else if (e.key === 'Escape'){ if (document.body.classList.contains('full')) setFull(false); else ACTS.closeForm(); }
+    if (by){ e.preventDefault(); turnSlide(by); } else if (e.key === 'Escape') ACTS.closeForm();
   });
   let x0 = null, y0 = 0;
   const zoomed = () => window.visualViewport && visualViewport.scale > 1.05;   // con zoom, el dedo mueve la slide
   document.addEventListener('touchstart', e => { x0 = deck && e.touches.length === 1 && !zoomed() && e.target.closest('#deck') ? e.touches[0].clientX : null; y0 = e.touches[0].clientY; }, {passive:true});
   document.addEventListener('touchend', e => {
     if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    const from = x0, dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (isFull() && ((from < EDGE && dx > 60) || (from > window.innerWidth - EDGE && dx < -60))) return setFull(false);
     if (Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) turnSlide(dx < 0 ? 1 : -1);
   }, {passive:true});
+  document.addEventListener('touchcancel', () => { x0 = null; }, {passive:true});   // el sistema tomó el gesto
   let rz = null;
   window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (deck && deck.doc) showSlide(deck.page); }, 150); });
 }

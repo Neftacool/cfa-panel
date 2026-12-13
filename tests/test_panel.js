@@ -28,7 +28,8 @@ function fakeGitHub(){
   };
 }
 function device(hub, {today = '2026-12-12'} = {}){
-  const storage = {}, el = () => ({innerHTML:'', textContent:'', hidden:true, value:'', classList:{toggle(){}, add(){}, remove(){}}, style:{setProperty(k, v){ this[k] = v; }}, scrollIntoView(){}, querySelectorAll:() => []});
+  const storage = {}, el = () => ({innerHTML:'', textContent:'', hidden:true, value:'', classList:classes(), style:{setProperty(k, v){ this[k] = v; }}, scrollIntoView(){}, addEventListener(){}, querySelectorAll:() => []});
+  function classes(){ const on = new Set(); return {add:c => on.add(c), remove:c => on.delete(c), contains:c => on.has(c), toggle(c, want = !on.has(c)){ if (want) on.add(c); else on.delete(c); }}; }
   const els = {};
   const RealDate = Date;
   let now = new RealDate(today + 'T10:00:00').getTime();
@@ -37,8 +38,8 @@ function device(hub, {today = '2026-12-12'} = {}){
     console, TextEncoder, Date:FakeDate, btoa, fetch:hub.fetch, confirm:() => true,
     setTimeout:() => 0, clearTimeout(){}, setInterval:() => 1, clearInterval(){},
     localStorage:{getItem:k => k in storage ? storage[k] : null, setItem:(k, v) => { storage[k] = String(v); }, removeItem:k => { delete storage[k]; }},
-    document:{getElementById:id => els[id] || (els[id] = el()), querySelectorAll:() => [], querySelector:() => null, addEventListener(){}, body:el(), title:''},
-    location:{hash:'', href:'https://x/'}, history:{pushState(){}, replaceState(){}}, toast:m => { ctx.lastToast = m; }
+    document:{getElementById:id => els[id] || (els[id] = el()), querySelectorAll:() => [], querySelector:() => null, addEventListener(){}, body:el(), documentElement:{}, title:''},
+    location:{hash:'', href:'https://x/', reload(){ ctx.reloads = (ctx.reloads || 0) + 1; }}, history:{state:null, backs:0, pushState(v){ this.state = v; }, replaceState(v){ this.state = v; }, back(){ this.backs++; this.state = null; }}, toast:m => { ctx.lastToast = m; }
   };
   ctx.window = ctx; ctx.window.scrollTo = () => {}; ctx.window.addEventListener = () => {};
   Object.assign(ctx, {PLAN_DATA:plan, CARD_DATA:cards, MOCK_DATA:mocks});
@@ -308,6 +309,82 @@ test('reloj flotante: se queda donde se suelta, dentro de la pantalla, y aparte 
   d.run(`startRound(); ui.page = 'material'; drawFloat()`);
   assert.deepStrictEqual([d.els.float.style['--x'], d.els.float.style['--y']], [.25, .75]);
   assert.strictEqual(d.run(`$('viewer').hidden = true; floatPlaces()[floatView()]`), undefined);
+});
+/* Cierra la pestaña y abre otra con lo guardado en el equipo, `secs` segundos después */
+function reopen(d, secs = 0, today){
+  d.run(`saveLast()`);
+  const again = device(fakeGitHub(), today && {today});
+  Object.assign(again.storage, d.storage); again.advance(d.ctx.Date.now() - again.ctx.Date.now() + secs);
+  again.run(`start()`);
+  return again;
+}
+function signedIn(opts){ const d = device(fakeGitHub(), opts); d.storage.cfa_gh = 'prueba'; return d; }
+test('reabrir: sigue en la misma pregunta, con sus respuestas, y el tiempo fuera no corre', () => {
+  const d = signedIn();
+  d.run(`done['q-mock'] = true; persist('progress'); startTopic(['fi'], 10); choose(1); run.i = 3; run.elapsed = 90; render()`);
+  const a = reopen(d, 3600);
+  assert.deepStrictEqual([a.run(`ui.page`), a.run(`run.i`), a.run(`run.ans[0]`), a.run(`run.elapsed`), a.run(`run.pauses`)], ['practicar', 3, 1, 90, 0]);
+  assert.strictEqual(a.run(`run.ids.join()`), d.run(`run.ids.join()`));
+  assert(a.els.app.innerHTML.includes('Question 4 of 10'));
+  d.run(`startRitmo(); run.left = 400; render()`);
+  const b = reopen(d, 600);
+  assert.deepStrictEqual([b.run(`run.left`), b.run(`run.pauses`), b.run(`run.pausedSecs`)], [400, 1, 600]);
+  d.run(`delete done['q-mock']; persist('progress')`);                 // área protegida otra vez: no se muestra
+  const c = reopen(d);
+  assert.deepStrictEqual([c.run(`ui.page`), c.run(`run`)], ['practicar', null]);
+});
+test('reabrir: tarjeta contestada, página con sus filtros, slide y formulario', () => {
+  const d = signedIn();
+  d.run(`done['c-lm1-p'] = true; persist('progress'); go('practicar'); answered.choice = 2; persist('cards'); render()`);
+  const a = reopen(d, 600);
+  assert.deepStrictEqual([a.run(`answered.choice`), a.run(`answered.id`)], [2, d.run(`answered.id`)]);
+  assert(a.run(`Date.now() - shownAt`) < 5000);
+  d.run(`ui.sub = 'mes'; ui.cal = 0; go('plan')`);
+  assert.deepStrictEqual([reopen(d).run(`ui.sub + ui.cal`), reopen(d, 86400).run(`ui.sub + (ui.cal === 0)`)], ['mes0', 'mesfalse']);
+  d.run(`go('material'); openSlides('q', partOf('q', 7))`);
+  const s = reopen(d);
+  assert.deepStrictEqual([s.run(`ui.page`), s.run(`deck.file`), s.run(`$('viewer').hidden`)], ['material', d.run(`slideFile('q', partOf('q', 7))`), false]);
+  d.run(`closeForm(); ui.form = 'fi'; render()`);
+  assert.strictEqual(reopen(d).run(`ui.form`), 'fi');
+});
+test('reabrir: un examen no arranca su reloj solo; queda «A medias» en Mocks', () => {
+  const d = signedIn();
+  d.run(`startMock('c', 'examen'); choose(1)`);
+  const a = reopen(d, 3600);
+  assert.deepStrictEqual([a.run(`ui.page`), a.run(`run`), a.run(`saved.ans[0]`)], ['mocks', null, 1]);
+  assert(a.els.app.innerHTML.includes('A medias'));
+  a.run(`resumeExam()`);
+  assert.deepStrictEqual([a.run(`run.left`), a.run(`run.pauses`)], [d.run(`run.left`), 1]);
+});
+test('reabrir: sin nada guardado abre en Hoy; si lo guardado no sirve, lo borra; al salir no queda rastro', () => {
+  const d = device(fakeGitHub());
+  d.run(`start()`); assert.strictEqual(d.run(`ui.page`), 'hoy');
+  d.run(`saveLast()`); assert(!('cfa_lugar' in d.storage));             // sin clave no guarda
+  for (const bad of ['{', '{"ui":{"page":"nada"},"pr":{},"open":[]}']){
+    const b = signedIn(); b.storage.cfa_lugar = bad;
+    b.run(`start()`);
+    assert(!('cfa_lugar' in b.storage)); assert.strictEqual(b.ctx.reloads, 1);
+  }
+});
+test('tarjetas: una sesión sin empezar no pisa la que ya va en otro dispositivo', async () => {
+  const hub = fakeGitHub(), cel = device(hub), pc = device(hub);
+  for (const d of [cel, pc]) d.run(`done['c-lm1-p'] = true; startDay()`);
+  cel.run(`currentCard(); answered = {id:'x', choice:0}; grade('knew')`); await cel.run(`push()`);
+  pc.run(`persist('cards')`); await pc.run(`sync()`);
+  assert.strictEqual(pc.run(`cardState.day.seen`), 1);
+  assert.strictEqual(pc.run(`cardState.day.queue.join()`), cel.run(`cardState.day.queue.join()`));
+  assert.strictEqual(hub.read('avance/cards.json').day.seen, 1);
+});
+test('pantalla completa: «atrás» solo sale de ella, y salir con ✕ o Escape no cierra la slide', () => {
+  const d = device(fakeGitHub());
+  d.run(`setFull(true)`);
+  assert(d.run(`isFull() && history.state.full`));
+  d.run(`history.state = null`);                                        // «atrás» del celular
+  assert.strictEqual(d.run(`backInFull()`), true);
+  assert.deepStrictEqual([d.run(`isFull()`), d.run(`history.backs`)], [false, 0]);
+  assert.strictEqual(d.run(`backInFull()`), false);                     // el siguiente «atrás» ya es normal
+  d.run(`setFull(true); ACTS.exitFull()`);
+  assert.deepStrictEqual([d.run(`isFull()`), d.run(`history.backs`), d.run(`backInFull()`), d.run(`backInFull()`)], [false, 1, true, false]);
 });
 test('unión: conserva las marcas de ambos y respeta las quitadas', () => {
   const d = device(fakeGitHub());

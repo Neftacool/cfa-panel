@@ -159,7 +159,7 @@ html:has(body.viewing),body.viewing{overscroll-behavior:none}   /* deslizar camb
 .viewer-bar{display:flex;justify-content:space-between;align-items:center;padding:6px 14px;border-bottom:1px solid var(--line)}
 .viewer-bar .btn{margin:0}
 #viewer iframe{flex:1;width:100%;border:0}
-.viewer-bar span{white-space:nowrap} .viewer-bar a.btn{color:inherit;text-decoration:none}
+.viewer-bar span{white-space:nowrap}
 .deck{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:var(--surface-2)}
 .sheet{position:relative;box-shadow:0 1px 8px rgba(20,22,30,.14)} .sheet canvas{display:block;width:100%;height:100%} .sheet a{position:absolute}
 .deck-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 14px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
@@ -193,19 +193,20 @@ html:has(body.viewing),body.viewing{overscroll-behavior:none}   /* deslizar camb
 #float .time{background:none;font-size:15px;font-variant-numeric:tabular-nums}
 @media (min-width:760px){#float{bottom:16px}}
 body.viewing #float{top:calc(58px + env(safe-area-inset-top));bottom:auto}
-/* Pantalla completa: la slide ocupa todo y las barras salen encima al tocar el centro */
+/* Pantalla completa: la slide ocupa todo; al tocar el centro sale la barra de páginas. Nada ahí cierra la slide: solo se sale con la ✕ */
 body.full #viewer{flex-direction:column;padding:0;background:#000}
 body.full #viewer .deck{background:#000}
 body.full #viewer .viewer-bar,body.full #viewer .deck-bar{display:none}
-body.full.controls #viewer .viewer-bar,body.full.controls #viewer .deck-bar{display:flex;flex-direction:row;width:auto;position:absolute;left:0;right:0;z-index:2;background:rgba(255,255,255,.96);font-size:13px}
-body.full.controls #viewer .viewer-bar{top:0;padding:calc(6px + env(safe-area-inset-top)) 14px 6px}
-body.full.controls #viewer .viewer-bar span{flex-direction:row}
+body.full.controls #viewer .deck-bar{display:flex;flex-direction:row;width:auto;position:absolute;left:0;right:0;z-index:2;background:rgba(255,255,255,.96);font-size:13px}
 body.full.controls #viewer .deck-bar{bottom:0;padding:8px 14px calc(8px + env(safe-area-inset-bottom))}
 body.full.controls #viewer .deck-bar .btn{height:auto;width:84px}
-body.full.controls #viewer .viewer-bar .btn{width:auto;padding-inline:10px}
+#fullX{display:none;position:fixed;z-index:46;top:calc(8px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));width:40px;height:40px;border:0;border-radius:50%;background:rgba(20,22,30,.5);color:#fff;font-size:17px;line-height:1;cursor:pointer}
+body.full #fullX{display:block} #fullX:hover{background:rgba(20,22,30,.85)}
+@media (min-width:1000px){#fullX{top:4px;left:4px;width:28px;height:28px;font-size:13px}}   /* en compu la slide llega a la esquina: no tapa el título */
 body.full #float{top:auto;bottom:calc(8px + env(safe-area-inset-bottom));opacity:.6;padding:2px 6px}
 body.full.controls #float{opacity:1;bottom:calc(72px + env(safe-area-inset-bottom))}
-body.full:not(.controls) #float .ctl{display:none}
+body.full:not(.controls) #float .ctl,body.full #float [data-act="pomoReset"]{display:none}   /* reiniciar pide confirmación, y eso saca de pantalla completa */
+body.full #float .time{pointer-events:none}   /* no lleva a Hoy; se puede arrastrar */
 /* El aviso no tapa el reloj; acostado, el reloj no tapa las barras laterales del visor */
 #float:not([hidden]) ~ #toast{bottom:calc(134px + env(safe-area-inset-bottom))}
 @media (max-height:480px) and (orientation:landscape){

@@ -278,25 +278,51 @@ async function openForm(k){
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts allow-modals');   // sin acceso a la clave
   frame.title = formName(k); frame.srcdoc = have.text;
-  box.appendChild(frame); box.hidden = false; document.body.classList.add('viewing'); drawFloat();
+  box.appendChild(frame); box.hidden = false; document.body.classList.add('viewing'); drawFloat(); saveLast();
 }
 function closeForm(){ closeSlides(); $('viewer').hidden = true; $('viewer').innerHTML = ''; document.body.classList.remove('viewing'); ui.form = null; }
 
 /* ---------- navegación ---------- */
 const PAGES = {hoy:pageToday, practicar:() => pagePractice(), mocks:() => pageMocks(), avance:pageProgress, plan:pagePlan, material:pageMaterial};
+const detailName = s => s.parentNode.id || s.textContent;
+const openNames = () => [...document.querySelectorAll('#app details[open] > summary')].map(detailName);
+function openDetails(names){ document.querySelectorAll('#app details > summary').forEach(s => { if (names.includes(detailName(s))) s.parentNode.open = true; }); }
 function render(){
-  if (run && ui.page === run.page){ renderRun(); return drawFloat(); }
-  const name = s => s.parentNode.id || s.textContent;
-  const open = [...document.querySelectorAll('#app details[open] > summary')].map(name);
-  $('app').innerHTML = PAGES[ui.page]();
-  document.querySelectorAll('#app details > summary').forEach(s => { if (open.includes(name(s))) s.parentNode.open = true; });
-  document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === ui.page));
-  if (ui.page === 'avance') renderChart();
-  if (ui.page === 'hoy') drawPomo();
-  if (ui.page === 'practicar' || ui.page === 'mocks') typeset($('app'));
-  drawFloat();
+  if (run && ui.page === run.page) renderRun();
+  else {
+    const open = openNames();
+    $('app').innerHTML = PAGES[ui.page]();
+    openDetails(open);
+    document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === ui.page));
+    if (ui.page === 'avance') renderChart();
+    if (ui.page === 'hoy') drawPomo();
+    if (ui.page === 'practicar' || ui.page === 'mocks') typeset($('app'));
+  }
+  drawFloat(); saveLast();
 }
 function go(page){ ui.page = page; if (location.hash !== '#' + page) history.pushState(null, '', '#' + page); render(); window.scrollTo(0, 0); }
+
+/* ---------- al cerrar y volver a abrir, el panel sigue donde se quedó (cada dispositivo, lo suyo) ---------- */
+const LAST_KEY = 'cfa_lugar';
+function saveLast(){
+  if (!getToken()) return;         // después de «Salir» no queda nada
+  const exam = isExam(run);        // los exámenes se guardan aparte y se retoman con «Seguir», para no arrancar su reloj solos
+  const last = {date:todayStr(), ui, pr, answered, spent:Date.now() - shownAt, run:run && !exam ? Object.assign({}, run, {at:Date.now()}) : null,
+    deck:deck && deck.file, open:openNames(), y:exam ? 0 : window.scrollY};
+  try { localStorage.setItem(LAST_KEY, JSON.stringify(last)); } catch (e) {}
+}
+function openLast(){
+  const v = JSON.parse(localStorage.getItem(LAST_KEY));
+  if (!v) return render();
+  Object.assign(ui, v.ui, {form:null}, v.date === todayStr() ? {} : {cal:null, day:null});   // otro día, el calendario abre en su mes
+  Object.assign(pr, v.pr);
+  answered = v.answered; shownAt = Date.now() - v.spent;
+  reopenRun(v.run);
+  render(); openDetails(v.open); window.scrollTo(0, v.y || 0);
+  const a = v.deck && v.deck.split('-')[0], part = a && AREA_BY_K[a].parts.find(p => slideFile(a, p) === v.deck);
+  if (part) openSlides(a, part);
+  else if (v.ui.form) openForm(v.ui.form);
+}
 
 /* Abre lo que le toca a una tarea */
 function openTask(k, range){
@@ -509,7 +535,7 @@ function loadPomo(){
 }
 
 /* ---------- eventos ---------- */
-const ACTS = {pomo:pomoToggle, fullDeck:() => setFull(!document.body.classList.contains('full')), goHoy:() => { closeForm(); run = null; pr.pick = null; go('hoy'); }, pomoReset, roundDone:() => finishRound(true), roundMiss:() => finishRound(false), skipRest, logout:() => logout(), closeForm:() => { closeForm(); render(); }, prevSlide:() => turnSlide(-1), nextSlide:() => turnSlide(1), resume:() => resumeExam()};
+const ACTS = {pomo:pomoToggle, fullDeck:() => setFull(true), exitFull:() => setFull(false), goHoy:() => { closeForm(); run = null; pr.pick = null; go('hoy'); }, pomoReset, roundDone:() => finishRound(true), roundMiss:() => finishRound(false), skipRest, logout:() => logout(), closeForm:() => { closeForm(); render(); }, prevSlide:() => turnSlide(-1), nextSlide:() => turnSlide(1), resume:() => resumeExam()};
 function onClick(e){
   const b = e.target.closest('button, [data-nav]');
   if (!b) return;
@@ -537,22 +563,24 @@ function onChange(e){
 function start(){
   loadLocal();
   loadPomo();
+  try { openLast(); }
+  catch (e) { localStorage.removeItem(LAST_KEY); return location.reload(); }   // lo guardado ya no sirve: abre en Hoy
+  history.replaceState(null, '', '#' + ui.page);
   startSlides();
   document.addEventListener('click', onClick);
   bindFloat();
   document.addEventListener('change', onChange);
   document.addEventListener('input', e => { if (e.target.id === 'search'){ ui.query = e.target.value; $('monthList').innerHTML = monthList(); } });
-  window.addEventListener('popstate', () => { closeForm(); ui.page = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'hoy'; render(); });
+  window.addEventListener('popstate', () => { if (backInFull()) return; closeForm(); ui.page = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'hoy'; render(); });
   let rz = null;
   window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(renderChart, 150); });
   /* Lo que llega de otro dispositivo no debe cambiar una pantalla de examen ni un formulario abierto */
   let paint = null;
   store.onRemote = () => { clearTimeout(paint); paint = setTimeout(() => { if (!run && !$('search') && $('viewer').hidden) render(); }, 100); };
-  const refresh = () => { if (!document.hidden){ sync(); } else push(); };
+  const refresh = () => { if (!document.hidden) sync(); else { saveLast(); push(); } };
   document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('pagehide', saveLast);
   window.addEventListener('online', refresh);
   setInterval(() => { if (!document.hidden) sync(); }, 60000);
-  history.replaceState(null, '', '#hoy');
-  render();
   sync();
 }

@@ -22,6 +22,7 @@ const clockText = s => `${Math.floor(s / 60)}:${pad(s % 60)}`;
 /* ---------- protección de mocks y parciales ---------- */
 const mockDone = a => !!done[a + '-mock'];
 const PARCIALES = {1:{areas:['q', 'e', 'c', 'f'], each:15}, 2:{areas:['eq', 'fi', 'p'], each:20}, 3:{areas:['d', 'a', 'et'], each:20}};
+const showable = id => { const q = question(id); return !!q && (!q.mock || mockDone(q.area)); };
 const locked = n => PARCIALES[n].areas.filter(a => !mockDone(a));
 function parcialIds(n){
   if (locked(n).length) return [];
@@ -138,7 +139,7 @@ function grade(g){
 /* ---------- errores ---------- */
 function errorIds(){
   const ids = new Set(Object.entries(practice.hist).filter(([, h]) => h.last === 0).map(([id]) => id));
-  return [...ids].filter(id => { const q = question(id); return q && (!q.mock || mockDone(q.area)); });
+  return [...ids].filter(showable);
 }
 function record(q, choice){
   const h = Object.assign({n:0, ok:0}, practice.hist[q.id]);
@@ -190,14 +191,26 @@ function startClock(){
     else if (isExam(run) && ++n % 5 === 0){ run.at = Date.now(); saved = clone(run); saveLocal(); }
   }, 1000);
 }
+/* El reloj no corre con el panel cerrado; más de 2 min fuera cuentan como pausa */
+function countAway(){
+  const away = Math.round((Date.now() - run.at) / 1000);
+  if (away > 120){ run.pauses++; run.pausedSecs += away; }
+}
+/* Al volver a abrir el panel, una sesión de práctica o un resultado siguen en pantalla */
+function reopenRun(r){
+  if (!r || !(r.over || r.ids.every(showable))) return;
+  run = r;
+  if (run.over) return;
+  if (run.limit) countAway();
+  startClock();
+}
 function resumeExam(){
   if (!saved) return;
   if (saved.ids.some(id => !question(id))){ toast('Ese examen ya no coincide con el banco de preguntas y se descartó.'); saved = null; persist('session'); return render(); }
   run = Object.assign(clone(saved), {page:'mocks'});
-  const away = Math.round((Date.now() - run.at) / 1000);
   if (run.end){                                    // parcial: el tiempo siguió corriendo
-    run.elapsed += away; run.left = Math.max(0, Math.round((run.end - Date.now()) / 1000));
-  } else if (away > 120){ run.pauses++; run.pausedSecs += away; }
+    run.elapsed += Math.round((Date.now() - run.at) / 1000); run.left = Math.max(0, Math.round((run.end - Date.now()) / 1000));
+  } else countAway();
   if (run.left <= 0) return finish('time');
   startClock(); go('mocks');
 }
@@ -244,7 +257,7 @@ function startRetry(ids, title, page){
   begin({kind:'errores', title, ids:shuffle(ids), page});
 }
 /* Errores de un resultado que se pueden volver a mostrar */
-const retryIds = x => x.wrong.filter(id => { const q = question(id); return q && (!q.mock || mockDone(q.area)); });
+const retryIds = x => x.wrong.filter(showable);
 
 function topicPool(areas, lm){ return CARDS.filter(c => c.t === 'm' && areas.includes(c.a) && (!lm || c.lm === lm)); }
 function startTopic(areas, n, lm, task){
@@ -398,7 +411,7 @@ function pickView(){
     <div class="chips">${[10, 20, 40, 0].map(v => chip('data-pickn', v, p.n, v ? v + ' preguntas' : 'Todas')).join('')}</div>
     <div class="chips">${chip('data-pickmode', 'estudio', p.mode, 'Estudio')}${chip('data-pickmode', 'examen', p.mode, 'Con reloj · 90 s por pregunta')}</div>
     <div class="chips"><button class="chip ${p.rand ? 'on' : ''}" data-act="pickRand" aria-pressed="${p.rand}">Orden aleatorio</button></div>
-    <p class="muted small">${p.mode === 'examen' ? 'Queda en el historial; no cambia el % del mock ni se guarda a medias.' : 'Ves la respuesta al contestar. Lo que falles regresa mañana como tarjeta.'}</p>
+    <p class="muted small">${p.mode === 'examen' ? 'Queda en el historial; no cambia el % del mock. Si cambias de página, se pierde.' : 'Ves la respuesta al contestar. Lo que falles regresa mañana como tarjeta.'}</p>
     <div class="row"><button class="btn primary" data-act="pickStart" ${n ? '' : 'disabled'}>Empezar · ${n} preguntas</button></div></div>`;
 }
 function examsView(){

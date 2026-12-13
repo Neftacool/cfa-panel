@@ -131,7 +131,10 @@ function mergeDoc(name, base, mine, theirs){
   if (name === 'session') return whole(base, mine, theirs);
   if (name === 'analysis') return theirs;
   const out = clone(merge3(base, mine, theirs));
-  if (name === 'cards') out.day = clone(whole(base && base.day, mine && mine.day, theirs && theirs.day));
+  if (name === 'cards'){
+    const [b, m, t] = [base, mine, theirs].map(x => x && x.day);
+    out.day = clone(m && t && !m.seen && m.date === t.date ? t : whole(b, m, t));   // una sesión sin empezar no reemplaza la de otro dispositivo
+  }
   return out;
 }
 
