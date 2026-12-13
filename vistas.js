@@ -7,14 +7,22 @@ const areaTag = t => tag(areaOf(t.topic).short, color(t.topic));
 
 /* ---------- filas de tareas ---------- */
 const OPENS = {mock:'Abrir mock', revision:'Ver errores', form:'Abrir formulario', slides:'Ver slides', parcial:'Abrir parcial', cards:'Tarjetas', ritmo:'Empezar ritmo', tema:'Practicar', errores:'Repasar errores', dominio:'Ver dominio'};
+/* Lo que se puede abrir desde una tarea; start = es el primer tramo de sus slides */
+function taskLinks(t, extra = '', start = true){
+  const a = actionFor(t);
+  let out = a ? `<button class="link" data-open="${t.k}"${extra}>${OPENS[a.type]} →</button>` : '';
+  if (PRACTICE_K.test(t.k) && INFO.canvas && !done[t.k]) out += `<a class="link" href="${esc(INFO.canvas)}" target="_blank" rel="noopener">Abrir Canvas →</a>`;
+  if (a && a.type === 'slides' && a.lm && start && /-s1?$/.test(t.k) && canProbe(a.area, a.lm)) out += `<button class="link" data-probe="${a.area}:${a.lm}">5 preguntas antes</button>`;
+  return out;
+}
 function renderTask(t, opts = {}){
-  const isDone = !!done[t.k], a = actionFor(t), sc = log[t.k] && log[t.k].score;
+  const isDone = !!done[t.k], sc = log[t.k] && log[t.k].score;
   const score = isDone && scorable(t) ? `<label class="score">Tu % <input type="number" min="0" max="100" inputmode="numeric" data-score="${t.k}" value="${typeof sc === 'number' ? sc : ''}"></label>` : '';
   return `<div class="item ${isDone ? 'done' : ''}">
     <input type="checkbox" class="check" data-key="${t.k}" ${isDone ? 'checked' : ''} aria-label="Completada: ${esc(t.text)}">
     <div class="body">
-      <p class="title">${esc(t.text)}</p>
-      <div class="meta">${opts.late ? tag(fmtDateShort(t.date), 'var(--red)') : ''}${areaTag(t)}<span>${t.min} min</span>${a ? `<button class="link" data-open="${t.k}">${OPENS[a.type]} →</button>` : ''}${score}</div>
+      <p class="title">${esc(shortTitle(t))}</p>
+      <div class="meta">${areaTag(t)}<span>${t.min} min</span>${opts.late ? `<span>del ${esc(fmtDateShort(t.date))}</span>` : ''}${taskLinks(t)}${score}</div>
     </div></div>`;
 }
 function renderDay(date, label){
@@ -49,11 +57,11 @@ function dayRounds(){
   return {cur:all[0] || null, rest:all.slice(1)};
 }
 function partRow(p){
-  const t = TASK.get(p.k), pg = pageRange(p.k, p.at, p.min), a = actionFor(t);
-  return `<div class="part"><p class="title">${esc(t.text)}</p>
-    <div class="meta">${t.date < todayStr() ? tag(fmtDateShort(t.date), 'var(--red)') : ''}${areaTag(t)}<span>${p.min} min${p.min < t.min ? ' de ' + t.min : ''}</span>${pg ? `<span>págs ${pg[0]}–${pg[1]}</span>` : ''}${a ? `<button class="link" data-open="${t.k}" data-at="${p.at}" data-min="${p.min}">${OPENS[a.type]} →</button>` : ''}</div></div>`;
+  const t = TASK.get(p.k), pg = pageRange(p.k, p.at, p.min);
+  return `<div class="part"><p class="title">${esc(shortTitle(t))}</p>
+    <div class="meta">${areaTag(t)}<span>${p.min} min${p.min < t.min ? ' de ' + t.min : ''}</span>${pg ? `<span>págs ${pg[0]}–${pg[1]}</span>` : ''}${t.date < todayStr() ? `<span>del ${esc(fmtDateShort(t.date))}</span>` : ''}${taskLinks(t, ` data-at="${p.at}" data-min="${p.min}"`, p.at === 0)}</div></div>`;
 }
-/* Las rondas que faltan, en tarjetas de 3; lo que pase de los pomodoros del día queda plegado */
+/* Las rondas que faltan, plegadas y en tarjetas de 3; lo que pase de los pomodoros del día, aparte */
 function pomoCards(cur, rest){
   const today = todayStr(), goal = pomosFor(today), groups = [];
   let at = (focusRounds[today] || 0) + (cur ? slots(cur) : 0);
@@ -64,8 +72,19 @@ function pomoCards(cur, rest){
   });
   const card = (g, i) => g ? `<div class="card pomo-card"><h2>Pomodoro ${i + 1}</h2>${g.join('')}</div>` : '';
   const planned = groups.slice(0, goal).map(card).join('');
+  const n = groups.slice(0, goal).filter(Boolean).reduce((s, g) => s + g.length, 0);
   const extra = groups.slice(goal).map((g, i) => card(g, i + goal)).join('');
-  return planned + (extra ? `<details id="extra"><summary>Si te queda tiempo</summary>${extra}</details>` : '');
+  return (planned ? `<details id="despues"><summary>Después · ${n} ronda${n === 1 ? '' : 's'}</summary>${planned}</details>` : '')
+    + (extra ? `<details id="extra"><summary>Si te queda tiempo</summary>${extra}</details>` : '');
+}
+/* Sin el % no se sabe qué reforzar: se pide al marcar la Practice */
+function scoreCard(){
+  const k = askScore(todayStr());
+  if (!k) return '';
+  const [, a, lm] = k.match(PRACTICE_K);
+  return `<div class="card warn"><b>¿Cuánto sacaste en ${esc(AREA_BY_K[a].short)} LM${lm}?</b>
+    <div class="chips">${[50, 60, 70, 80, 90, 100].map(v => `<button class="chip" data-pct="${v}" data-for="${k}">${v}%</button>`).join('')}</div>
+    <div class="row"><label class="score">Otro % <input type="number" min="0" max="100" inputmode="numeric" data-score="${k}"></label><button class="link" data-later="${k}">Luego</button></div></div>`;
 }
 function pageToday(){
   const t = todayStr(), p = computePace(ALL, done, log, t);
@@ -81,14 +100,15 @@ function pageToday(){
     <div class="hero-top"><span>${esc(fmtDateLong(t))}</span><span class="days">${Math.max(0, diffDays(t, EXAM))} días al examen</span></div>
     <p class="hero-title">${head}</p>
     <div class="meter"><i style="width:${pct}%"></i></div>
-    <p class="hero-sub">${total ? `Hoy: ${fmtH(made)} de ${fmtH(total)} h (${pct}%)` : 'Hoy es día libre.'}${late.length ? ` · atrasado ${fmtH(late.reduce((s, x) => s + x.min, 0))} h` : ''}</p>
+    <p class="hero-sub">${total ? `Hoy: ${fmtH(made)} de ${fmtH(total)} h (${pct}%)` : 'Hoy es día libre.'}</p>
   </div>
+  ${scoreCard()}
   <div class="card pomo" id="pomo"></div>
   ${pomoCards(cur, rest)}
-  <button class="card verdict ${p.status}" data-go="avance"><b>${PACE_TEXT[p.status][0]}</b><span>${esc(balance(p))} →</span></button>
+  ${p.status === 'ok' || p.status === 'ahead' ? `<button class="card verdict ${p.status}" data-go="avance"><b>${PACE_TEXT[p.status][0]}</b><span>${esc(balance(p))} →</span></button>` : '<button class="card verdict" data-go="avance"><b>📈 Cómo voy →</b></button>'}
   <div class="card">
     ${items.length ? `<details id="lista"><summary>Lista de tareas de hoy (${items.filter(x => done[x.k]).length}/${items.length})</summary>${renderDay(t, esc(fmtDateLong(t)))}</details>` : '<p class="muted">🎉 Hoy no tienes tareas.</p>'}
-    ${late.length ? `<details id="atrasadas"><summary class="red">Atrasadas (${late.length}) · ${fmtH(late.reduce((s, x) => s + x.min, 0))} h</summary>${late.map(x => renderTask(x, {late:true})).join('')}</details>` : ''}
+    ${late.length ? `<details id="atrasadas"><summary>Atrasadas (${late.length})</summary>${late.map(x => renderTask(x, {late:true})).join('')}</details>` : ''}
   </div>`;
 }
 
@@ -164,12 +184,31 @@ function examHistory(){
     <td>${x.secs ? Math.round(x.secs / 60) + ' min' : '—'}${x.pauses ? ` · ${x.pauses} pausa${x.pauses > 1 ? 's' : ''}` : ''}</td>
     <td>${x.wrong && x.wrong.length ? `<button class="link" data-review="${x.id}">Errores</button>` : ''}</td></tr>`).join('')}</table></div>`;
 }
+/* Los 3 LM flojos que más pesan en el examen */
+const topGains = () => AREA_KEYS.flatMap(a => weakLms(a).map(([lm, p]) => ({a, lm, p, gain:WEIGHT[a] * (100 - p)}))).sort((x, y) => y.gain - x.gain).slice(0, 3);
+function gainsCard(){
+  const top = topGains();
+  if (!top.length) return '';
+  return `<div class="card"><h2>Lo que más puntos te da</h2>${top.map(x => `<div class="item"><div class="body"><p class="title">${esc(AREA_BY_K[x.a].short)} · LM${x.lm} ${esc(shortLm(lmName(x.a, x.lm)))}</p><p class="muted small">Llevas ${x.p}%</p></div><button class="btn" data-weak="${x.a}:${x.lm}">Practicar 10</button></div>`).join('')}</div>`;
+}
+function whyCard(){
+  const all = Object.values(practice.why);
+  if (!all.length) return '';
+  const rows = WHY.map(([k, label]) => [label, all.filter(x => x.w === k).length]).filter(x => x[1]).sort((x, y) => y[1] - x[1]);
+  return `<div class="card"><h2>Por qué fallas</h2>${rows.map(([label, n]) => `<div class="abar wide" style="--c:var(--accent-2)"><span>${label}</span><div class="track"><i style="width:${100 * n / all.length}%"></i></div><b>${n}</b></div>`).join('')}</div>`;
+}
+function noScoreCard(){
+  const ts = withoutScore();
+  if (!ts.length) return '';
+  return `<div class="card"><details id="sinpct"><summary>Practices sin % (${ts.length})</summary>${ts.map(t => { const [, a, lm] = t.k.match(PRACTICE_K); return `<div class="row between"><span>${esc(AREA_BY_K[a].short)} · LM${lm}</span><label class="score">% <input type="number" min="0" max="100" inputmode="numeric" data-score="${t.k}"></label></div>`; }).join('')}</details></div>`;
+}
 function pageProgress(){
   const t = todayStr(), p = computePace(ALL, done, log, t);
   const minDone = ALL.filter(x => done[x.k]).reduce((s, x) => s + x.min, 0);
   const kpi = (label, value) => `<div class="kpi"><span>${label}</span><b>${value}</b></div>`;
   return `
   <div class="card verdict ${p.status}"><b>${PACE_TEXT[p.status][0]}</b><span>${PACE_TEXT[p.status][1]}</span></div>
+  ${gainsCard()}
   <div class="kpis">
     ${kpi('Horas hechas', `${fmtH(minDone)} <small>de ${fmtH(TOTAL_MIN)}</small>`)}
     ${kpi('Contra el plan', balance(p))}
@@ -178,6 +217,7 @@ function pageProgress(){
   </div>
   <div class="card"><h2>Planeado contra hecho</h2><p class="muted small"><i class="ln done"></i>Hecho <i class="ln plan"></i>Planeado <i class="ln dead"></i>10 feb</p><div id="chartBox"></div></div>
   <div class="card" id="dominio"><h2>Avance por área</h2>${mastery()}</div>
+  ${whyCard()}${noScoreCard()}
   <div class="card"><h2>Historial de exámenes</h2>${examHistory()}</div>
   <div class="card"><h2>Último análisis</h2>${analysis ? `<p class="muted small">${esc(analysis.date || '')}</p><div class="pre">${esc(analysis.text)}</div>` : '<p class="muted">El primero toca el viernes 18 de diciembre.</p>'}</div>`;
 }
@@ -549,6 +589,11 @@ function onClick(e){
   else if (d.day){ ui.day = d.day; render(); }
   else if (d.f){ ui.filter = d.f; render(); }
   else if (d.mark) toggleDeck(d.mark, Number(d.part));
+  else if (d.pct){ setScore(d.for, d.pct); render(); }
+  else if (d.later){ skipScore(d.later); render(); }
+  else if (d.probe){ const [a, lm] = d.probe.split(':'); startProbe(a, Number(lm)); }
+  else if (d.weak){ const [a, lm] = d.weak.split(':'); startTopic([a], 10, Number(lm)); }
+  else if (d.why){ setWhy(d.id, d.why); render(); }
   else if (d.form) openForm(d.form);
   else if (d.slides) openSlides(d.slides, AREA_BY_K[d.slides].parts[d.part]);
   else onPracticeClick(d);

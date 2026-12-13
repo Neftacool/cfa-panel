@@ -106,7 +106,7 @@ const MS_BY_DATE = new Map(MILESTONES.map(m => [m.date, m]));
 let done = {}, log = {}, focusDays = {}, analysis = null;
 let focusParts = {}, focusRounds = {};   // minutos ya estudiados de una tarea sin terminar; rondas cerradas por día
 let cardState = {s:{}, day:null, last:null, acc:{}};
-let practice = {hist:{}, exams:[]};
+let practice = {hist:{}, exams:[], probe:{}, why:{}};   // probe = 5 preguntas antes de un LM; why = por qué fallaste
 let saved = null;   // examen (mock o parcial) en curso
 
 const scorable = t => /-lm\d+-p$|-mock2?$|-ex$|^sim\d-s2$/.test(t.k);
@@ -120,7 +120,7 @@ const DOCS = {
   focus:{get:() => ({days:focusDays, parts:focusParts, rounds:focusRounds}), set:v => { focusDays = v.days || {}; focusParts = v.parts || {}; focusRounds = v.rounds || {}; }},
   cards:{get:() => cardState, set:v => { cardState = Object.assign({s:{}, day:null, last:null, acc:{}}, v);
     if (cardState.day){ cardState.day.queue = cardState.day.queue || []; cardState.day.again = cardState.day.again || []; } }},
-  practice:{get:() => practice, set:v => { practice = {hist:v.hist || {}, exams:v.exams || []}; }},
+  practice:{get:() => practice, set:v => { practice = {hist:v.hist || {}, exams:v.exams || [], probe:v.probe || {}, why:v.why || {}}; }},
   session:{get:() => ({s:saved}), set:v => { saved = v.s || null; }},
   analysis:{get:() => analysis || {}, set:v => { analysis = v && v.text ? v : null; }}   // solo lo escribe la tarea programada
 };
@@ -228,6 +228,47 @@ function completeTask(k, score){
   const was = !!done[k];
   if (!was) setCompleted(k, true);
   if (typeof score === 'number' && log[k] && typeof log[k].score !== 'number') setScore(k, score);
+}
+
+/* ---------- tu % de cada Practice ---------- */
+const PRACTICE_K = /^(q|e|c|f|eq|fi|d|a|p|et)-lm(\d+)-p$/;
+const hasScore = k => !!(log[k] && typeof log[k].score === 'number');
+/* La Practice que marcaste hoy y todavía no tiene %; «Luego» deja de preguntar */
+const askScore = today => Object.keys(log).find(k => PRACTICE_K.test(k) && done[k] && log[k].day === today && !hasScore(k) && !log[k].later);
+const withoutScore = () => ALL.filter(t => PRACTICE_K.test(t.k) && done[t.k] && !hasScore(t.k));
+function skipScore(k){ log[k] = Object.assign({}, log[k], {later:true}); persist('log'); }
+
+/* ---------- antes de un LM y por qué fallaste ---------- */
+const canProbe = (a, lm) => !done[`${a}-lm${lm}-p`] && !practice.probe[`${a}-lm${lm}`];
+const join = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1] : String(a[0]);
+const probeText = r => [r.slow.length && `Con calma: ${join(r.slow)}`, r.fast.length && `Rápido: ${join(r.fast)}`].filter(Boolean).join(' · ');
+const WHY = [['no', 'No lo sabía'], ['formula', 'Fórmula'], ['leer', 'Leí mal'], ['cuentas', 'Cuentas']];
+function setWhy(id, w){
+  if (practice.why[id] && practice.why[id].w === w) delete practice.why[id]; else practice.why[id] = {w, d:todayStr()};
+  persist('practice');
+}
+
+/* ---------- títulos cortos (el buscador del plan usa el texto completo) ---------- */
+function shortLm(s){
+  s = s.split(':')[0].trim();
+  if (s.length > 28){ const cut = s.split(/,| and /)[0]; if (cut.length >= 15) s = cut; }
+  if (s.length > 46) s = s.slice(0, 43).replace(/\s+\S*$/, '').replace(/\s+(for|in|of|and|the|with|a|an)$/i, '') + '…';
+  return s;
+}
+function shortTitle(t){
+  const k = t.k, s = t.text;
+  let m;
+  if ((m = k.match(PRACTICE_K))) return `Practice en Canvas · LM${m[2]} (meta 70%)`;
+  if ((m = s.match(/Slides [^·]*· LM(\d+): (.*?)(?: · bloque (\d+)\/(\d+).*| \(mapa.*)?$/))) return `Slides · LM${m[1]} ${shortLm(m[2])}${m[3] ? ` · ${m[3]} de ${m[4]}` : ''}`;
+  if ((m = k.match(/^(q|e|c|f|eq|fi|d|a|p|et)-(mock2?(?:rev)?|form)$/))){
+    const name = AREA_BY_K[m[1]].short;
+    return {mock:`Mock ${name} completo`, mock2:`Mock ${name} · 2º intento`, mockrev:`Revisa tus errores · Mock ${name}`, mock2rev:`Revisa tus errores · 2º intento de ${name}`, form:`Formulario ${name}`}[m[2]];
+  }
+  if (/^fc-/.test(k) || /^🃏 (Flashcards|Repaso diario)/.test(s)) return 'Tarjetas de hoy';
+  if (/^qp-/.test(k)) return 'Ritmo Quant · 10 preguntas';
+  if (/^er-/.test(k)) return 'Repasa tus errores';
+  if ((m = k.match(/^par(\d)-(ex|rev|weak)$/))) return m[2] === 'ex' ? `Parcial ${m[1]} · 60 preguntas` : m[2] === 'rev' ? `Revisa tus errores · Parcial ${m[1]}` : 'Anota tus LM débiles';
+  return s.replace(/^[^\p{L}\p{N}]+/u, '').split(' → ')[0].split(' — ')[0].replace(/\s*\([^)]*\)/g, '').trim() || s;
 }
 
 /* ---------- rondas de 50 min (3 rondas + descansos = 1 pomodoro) ---------- */

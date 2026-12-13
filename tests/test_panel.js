@@ -386,6 +386,83 @@ test('pantalla completa: «atrás» solo sale de ella, y salir con ✕ o Escape 
   d.run(`setFull(true); ACTS.exitFull()`);
   assert.deepStrictEqual([d.run(`isFull()`), d.run(`history.backs`), d.run(`backInFull()`), d.run(`backInFull()`)], [false, 1, true, false]);
 });
+/* Lo que se ve sin abrir nada: de cada plegado solo cuenta su título */
+const seen = html => html.replace(/<details[^>]*>\s*(<summary[\s\S]*?<\/summary>)[\s\S]*?<\/details>/g, '$1').replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(Boolean);
+test('Hoy: una sola ronda a la vista y pocas palabras, aun con atraso', () => {
+  const d = device(fakeGitHub(), {today:'2026-12-15'});
+  d.run(`render()`);
+  const words = [...seen(d.els.app.innerHTML), ...seen(d.els.pomo.innerHTML)];
+  assert(words.length <= 120, `${words.length} palabras: ${words.join(' ')}`);
+  assert(/<summary>Después · \d+ rondas<\/summary>/.test(d.els.app.innerHTML));
+  assert(!/atrasado \d/.test(d.els.app.innerHTML));
+});
+test('títulos cortos: ninguno vacío, ninguno de más de 70 letras', () => {
+  const d = device(fakeGitHub());
+  assert.deepStrictEqual([...d.run(`ALL.map(t => shortTitle(t)).filter(s => !s || s.length > 70)`)], []);
+  assert.strictEqual(d.run(`shortTitle(TASK.get('c-lm4-s1'))`), 'Slides · LM4 Working Capital · 1 de 2');
+  assert.strictEqual(d.run(`shortTitle(TASK.get('c-lm4-p'))`), 'Practice en Canvas · LM4 (meta 70%)');
+  assert.strictEqual(d.run(`shortTitle(TASK.get('c-mock'))`), 'Mock Corp Fin completo');
+});
+test('% de la Practice: se pide al marcarla; con «Luego» no insiste', () => {
+  const d = device(fakeGitHub());
+  assert.strictEqual(d.run(`scoreCard()`), '');
+  d.run(`closeRound([{k:'c-lm3-p', min:45, at:0}], true, todayStr())`);
+  assert(d.run(`scoreCard()`).includes('Corp Fin LM3'));
+  d.run(`setScore('c-lm3-p', '80')`);
+  assert.deepStrictEqual([d.run(`scoreCard()`), d.run(`log['c-lm3-p'].score`)], ['', 80]);
+  d.run(`setCompleted('c-lm4-p', true); skipScore('c-lm4-p')`);
+  assert.strictEqual(d.run(`scoreCard()`), '');
+  assert.deepStrictEqual([...d.run(`withoutScore().map(t => t.k)`)], ['c-lm4-p']);
+});
+test('tarjetas: regresan 4 errores de mock, máximo 4 por LM y al menos 5 de lo reciente', () => {
+  const d = device(fakeGitHub(), {today:'2026-12-14'});
+  d.run(`done['q-mock'] = true; ALL.filter(t => /^(q|e)-lm\\d+-p$/.test(t.k)).forEach(t => { done[t.k] = true; })`);
+  d.run(`['c-lm3-p', 'c-lm4-p'].forEach(k => { done[k] = true; log[k] = {day:'2026-12-13'}; })`);
+  d.run(`MOCKS.q.questions.slice(0, 30).forEach(q => { practice.hist[q.id] = {n:1, ok:0, last:0}; })`);
+  const s = [...d.run(`buildSession('2026-12-14').map(id => { const c = cardItem(id); return [MOCKQ.has(id), c.a + c.lm]; })`)].map(x => [...x]);
+  assert.strictEqual(s.length, 20);
+  assert.strictEqual(s.filter(x => x[0]).length, 4);
+  assert.strictEqual(new Set(s.filter(x => x[0]).map(x => x[1])).size, 4);
+  const perLm = {}; s.forEach(x => { perLm[x[1]] = (perLm[x[1]] || 0) + 1; });
+  assert(Math.max(...Object.values(perLm)) <= 4, JSON.stringify(perLm));
+  assert(s.filter(x => ['c3', 'c4'].includes(x[1])).length >= 5);
+});
+test('antes de un LM: 5 preguntas que no dejan errores ni tarjetas', () => {
+  const d = device(fakeGitHub());
+  d.run(`startProbe('f', 2)`);
+  assert.deepStrictEqual([d.run(`run.ids.length`), d.run(`new Set(run.ids).size`), d.run(`run.page`)], [5, 5, 'practicar']);
+  const concepts = [...d.run(`run.ids.map(id => conceptOf(question(id).los))`)];
+  assert.deepStrictEqual(concepts, concepts.slice().sort((x, y) => x - y));
+  assert(new Set(concepts).size >= 2);
+  d.run(`for (let i = 0; i < 5; i++){ run.i = i; const q = question(run.ids[i]); choose(i ? q.ans : (q.ans + 1) % 3); } finish('ask')`);
+  assert.deepStrictEqual([d.run(`Object.keys(practice.hist).length`), d.run(`Object.keys(cardState.s).length`), d.run(`practice.exams.length`)], [0, 0, 0]);
+  assert.deepStrictEqual([...d.run(`practice.probe['f-lm2'].slow`)], [concepts[0]]);
+  assert(d.els.app.innerHTML.includes('Con calma: ' + concepts[0]));
+  assert(d.run(`probeLine('f', partOf('f', 2))`).includes('LM2 · Con calma'));
+  assert.strictEqual(d.run(`canProbe('f', 2)`), false);
+});
+test('por qué fallaste y las 5 previas sobreviven a la unión entre dispositivos', async () => {
+  const hub = fakeGitHub(), a = device(hub), b = device(hub);
+  a.run(`setWhy('x', 'formula'); practice.probe['q-lm1'] = {slow:[1], fast:[]}; persist('practice')`); await a.run(`push()`);
+  b.run(`setWhy('y', 'leer')`); await b.run(`sync()`); await a.run(`sync()`);
+  for (const d of [a, b]) assert.deepStrictEqual([Object.keys(d.run(`practice.why`)).sort().join(), Object.keys(d.run(`practice.probe`)).join()], ['x,y', 'q-lm1']);
+  a.run(`setWhy('x', 'formula')`);                                     // tocar otra vez la quita
+  await a.run(`push()`); await b.run(`sync()`);
+  assert.deepStrictEqual(Object.keys(b.run(`practice.why`)), ['y']);
+});
+test('parcial: separa lo que ya habías acertado de lo que habías fallado', () => {
+  const d = device(fakeGitHub());
+  d.run(`AREA_KEYS.forEach(a => { done[a + '-mock'] = true; }); startParcial(1)`);
+  d.run(`run.ids.forEach((id, i) => { if (i < 20) practice.hist[id] = {n:1, ok:i < 12 ? 1 : 0, last:i < 12 ? 1 : 0}; })`);
+  answer(d, 60); d.run(`finish('ask')`);
+  assert.strictEqual(d.run(`JSON.stringify(run.over.seen)`), JSON.stringify({right:[12, 12], wrong:[8, 8], new:[40, 40]}));
+  assert(d.els.app.innerHTML.includes('Las habías fallado: 8/8'));
+});
+test('mixto: solo lo que ya estudiaste', () => {
+  const d = device(fakeGitHub());
+  d.run(`done['c-lm1-p'] = true; done['e-lm2-p'] = true; pr.area = 'mix'; PRACTICE_ACTS.topic()`);
+  assert.deepStrictEqual([...new Set(d.run(`run.ids.map(id => question(id).area + question(id).lm)`))].sort(), ['c1', 'e2']);
+});
 test('unión: conserva las marcas de ambos y respeta las quitadas', () => {
   const d = device(fakeGitHub());
   const out = d.run(`mergeDoc('progress', {done:{a:true, b:true}}, {done:{a:true, b:true, m:true}}, {done:{a:true, t:true}})`);

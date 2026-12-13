@@ -36,7 +36,7 @@ async function openSlides(a, part, range){
   closeForm();
   const file = slideFile(a, part), mine = deck = {file, page:1}, box = $('viewer');
   box.innerHTML = `<div class="viewer-bar"><b>${esc(AREA_BY_K[a].short)} · ${esc(part.lm)}</b><span><button class="btn ${deckDone(a, part) ? 'done' : ''}" id="deckMark" data-mark="${a}" data-part="${AREA_BY_K[a].parts.indexOf(part)}">${markLabel(a, part)}</button> <button class="btn" data-act="fullDeck" aria-label="Pantalla completa">⛶</button> <button class="btn" data-act="closeForm">Cerrar ✕</button></span></div>
-    <div class="deck" id="deck"><p class="muted">Abriendo…</p></div>
+    ${probeLine(a, part)}<div class="deck" id="deck"><p class="muted">Abriendo…</p></div>
     <div class="deck-bar"><button class="btn" data-act="prevSlide" aria-label="Anterior">‹</button><label><input id="deckPage" type="number" min="1" inputmode="numeric" aria-label="Página"> <span id="deckTotal"></span></label><button class="btn primary" data-act="nextSlide" aria-label="Siguiente">›</button></div>`;
   box.hidden = false; document.body.classList.add('viewing'); drawFloat(); saveLast();
   try {

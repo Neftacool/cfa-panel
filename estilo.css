@@ -174,6 +174,13 @@ html:has(body.viewing),body.viewing{overscroll-behavior:none}   /* deslizar camb
   .deck-bar{flex-direction:column-reverse} .deck-bar .btn{height:34%}
   .deck-bar label span{display:block}
 }
+.probe{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;margin:0;padding:6px 14px;border-bottom:1px solid var(--line);font-size:12px;font-weight:700;color:var(--muted)}
+.probe .link{padding:4px 0}
+body.full #viewer .probe{display:none}
+@media (max-height:480px) and (orientation:landscape){ #viewer .probe{display:none} }
+.why{align-items:center;margin-top:10px}
+.abar.wide{grid-template-columns:92px 1fr 30px}
+#despues{margin-bottom:12px} a.link{text-decoration:none}
 .decks{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .deck-item{display:inline-flex}
 .btn.done{border-color:var(--green);background:var(--green-bg);color:var(--green)}

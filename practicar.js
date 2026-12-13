@@ -43,36 +43,48 @@ function cardItem(id){
   const q = MOCKQ.get(id);
   return cardById.get(id) || (q && {id, t:'m', a:q.area, lm:q.lm, h:q.los, q:q.q, o:q.opts, c:q.ans, e:q.exp, calc:q.calc});
 }
+const lmKey = c => `${c.a}-lm${c.lm}`;
+/* Lo estudiado en los últimos 4 días (por el día en que marcaste su Practice) */
+const recentLms = today => new Set(ALL.filter(t => PRACTICE_K.test(t.k) && done[t.k] && ((log[t.k] && log[t.k].day) || t.date) >= shift(today, -4)).map(t => t.k.slice(0, -2)));
+/* Hasta 20: 5 de lo reciente, 4 errores de mock nuevos, lo vencido y lo nuevo; máximo 4 del mismo LM y la mitad de mocks */
 function buildSession(today){
   if (today === '2027-02-23') return [];
   const size = MOCK_DAYS.includes(today) ? 10 : 20, st = cardState.s;
   const order = (x, y) => (st[y.id].f || 0) - (st[x.id].f || 0) || st[x.id].due.localeCompare(st[y.id].due);
   const fromMocks = Object.keys(st).filter(id => MOCKQ.has(id) && mockDone(MOCKQ.get(id).area)).map(cardItem);
-  const due = [];
-  let nMock = 0;
-  for (const c of [...CARDS.filter(c => st[c.id]), ...fromMocks].filter(c => st[c.id].due <= today).sort(order)){   // incluye los errores de «Por tema»
-    if (due.length >= size || (MOCKQ.has(c.id) && nMock >= size / 2)) continue;   // los mocks ocupan a lo más la mitad
-    if (MOCKQ.has(c.id)) nMock++;
-    due.push(c);
-  }
+  const due = [...CARDS.filter(c => st[c.id]), ...fromMocks].filter(c => st[c.id].due <= today).sort(order);   // incluye los errores de «Por tema»
   const skipNew = cardState.last && cardState.last.date === shift(today, -1) && cardState.last.acc < 0.5;
-  const picked = due.slice();
-  if (!skipNew && picked.length < size){
-    const weak = new Set(Object.keys(log).filter(k => /-lm\d+-p$/.test(k) && log[k].score < 70));
-    const hot = c => weak.has(`${c.a}-lm${c.lm}-p`) || (c.a === 'q' && (c.lm === 10 || c.lm === 6));
-    const rank = c => (weak.has(`${c.a}-lm${c.lm}-p`) ? 200 : hot(c) ? 100 : 0) + WEIGHT[c.a] + Math.random() * 14;
-    const fresh = CARDS.filter(c => unlocked(c) && !st[c.id]).map(c => [rank(c), c]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
-    let flips = Math.max(0, Math.round(size / 4) - picked.filter(c => c.t === 'f').length), nHot = 0;
-    const perF = {}, perArea = {};
-    for (const c of fresh.filter(c => c.t === 'f')){ if (!flips || picked.length >= size) break; if ((perF[c.a] || 0) >= 2) continue; perF[c.a] = (perF[c.a] || 0) + 1; picked.push(c); flips--; }
-    for (const c of fresh.filter(c => c.t === 'm')){       // lo prioritario ocupa a lo más la mitad
-      if (picked.length >= size) break;
-      if (hot(c) ? nHot >= size / 2 : (perArea[c.a] || 0) >= size / 4) continue;
-      if (hot(c)) nHot++;
-      perArea[c.a] = (perArea[c.a] || 0) + 1; picked.push(c);
-    }
-    for (const c of [...fresh.filter(c => c.t === 'm'), ...fresh.filter(c => c.t === 'f')]){ if (picked.length >= size) break; if (!picked.includes(c)) picked.push(c); }
+  const weak = new Set(Object.keys(log).filter(k => /-lm\d+-p$/.test(k) && log[k].score < 70));
+  const hot = c => weak.has(`${lmKey(c)}-p`) || (c.a === 'q' && (c.lm === 10 || c.lm === 6));
+  const rank = c => (weak.has(`${lmKey(c)}-p`) ? 200 : hot(c) ? 100 : 0) + WEIGHT[c.a] + Math.random() * 14;
+  const fresh = skipNew ? [] : CARDS.filter(c => unlocked(c) && !st[c.id]).map(c => [rank(c), c]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
+  const flojo = q => new Map(weakLms(q.area)).get(q.lm);
+  const errors = errorIds().filter(id => MOCKQ.has(id) && !st[id])      // errores de mock que aún no son tarjeta, primero los LM flojos
+    .map(id => { const p = flojo(MOCKQ.get(id)); return [(p === undefined ? 100 : p) + Math.random(), cardItem(id)]; }).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  const picked = [], perLm = {};
+  let nMock = 0;
+  const add = (c, cap = 4) => {
+    if (picked.length >= size || picked.includes(c) || (perLm[lmKey(c)] || 0) >= cap || (MOCKQ.has(c.id) && nMock >= size / 2)) return false;
+    if (MOCKQ.has(c.id)) nMock++;
+    perLm[lmKey(c)] = (perLm[lmKey(c)] || 0) + 1; picked.push(c);
+    return true;
+  };
+  const upTo = (n, list) => { for (const c of list){ if (n <= 0) break; if (add(c)) n--; } };
+  const recent = recentLms(today);
+  upTo(Math.min(5, size / 4), [...due, ...fresh].filter(c => recent.has(lmKey(c))));
+  const lms = new Set();   // uno por LM, para que no desplacen lo que fallaste ayer
+  upTo(Math.min(4, size / 4), errors.filter(c => !lms.has(lmKey(c)) && lms.add(lmKey(c))));
+  due.forEach(c => add(c));
+  let flips = Math.max(0, Math.round(size / 4) - picked.filter(c => c.t === 'f').length), nHot = 0;
+  const perF = {}, perArea = {};
+  for (const c of fresh.filter(c => c.t === 'f')){ if (!flips) break; if ((perF[c.a] || 0) >= 2 || !add(c)) continue; perF[c.a] = (perF[c.a] || 0) + 1; flips--; }
+  for (const c of fresh.filter(c => c.t === 'm')){       // lo prioritario ocupa a lo más la mitad
+    if ((hot(c) ? nHot >= size / 2 : (perArea[c.a] || 0) >= size / 4) || !add(c)) continue;
+    if (hot(c)) nHot++;
+    perArea[c.a] = (perArea[c.a] || 0) + 1;
   }
+  [...fresh.filter(c => c.t === 'm'), ...fresh.filter(c => c.t === 'f')].forEach(c => add(c));
+  [...due, ...fresh].forEach(c => add(c, Infinity));   // con pocos LM abiertos no alcanza la variedad
   return shuffle(picked.map(c => c.id));
 }
 let shownAt = 0, answered = null;
@@ -103,7 +115,7 @@ function cardsView(){
   let body, actions = '';
   if (c.t === 'm'){
     body = `<div class="stem">${money(c.q)}</div>${c.o.map((o, i) => `<button class="opt ${!shown ? '' : i === c.c ? 'good' : i === answered.choice ? 'bad' : ''}" data-opt="${i}" ${shown ? 'disabled' : ''}><b>${LETTERS[i]}</b><span>${money(o)}</span></button>`).join('')}`;
-    if (shown){ body += `<div class="exp">${money(c.e)}</div>${c.calc ? `<div class="calc"><b>BA II Plus</b><br>${c.calc}</div>` : ''}`; actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
+    if (shown){ body += `<div class="exp">${money(c.e)}</div>${c.calc ? `<div class="calc"><b>BA II Plus</b><br>${c.calc}</div>` : ''}${answered.choice !== c.c ? whyRow(c.id) : ''}`; actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
   } else {
     body = `<p class="muted small">${esc(c.h)}</p><div class="stem">${money(c.q)}</div>`;
     if (shown){ body += `<div class="exp">${money(c.e)}</div>`; actions = grades([['knew', 'La sabía'], ['guess', 'Adiviné'], ['wrong', 'No la sabía']]); }
@@ -260,10 +272,36 @@ function startRetry(ids, title, page){
 const retryIds = x => x.wrong.filter(showable);
 
 function topicPool(areas, lm){ return CARDS.filter(c => c.t === 'm' && areas.includes(c.a) && (!lm || c.lm === lm)); }
-function startTopic(areas, n, lm, task){
+const mixPool = () => topicPool(AREA_KEYS, 0).filter(unlocked);   // todo lo que ya estudiaste, revuelto
+const conceptOf = label => Number((label.match(/^Exercise (\d+)/) || [])[1]) || 0;
+/* 5 ejercicios antes de estudiar un LM, repartidos entre sus conceptos */
+function probeIds(a, lm){
+  const by = {};
+  shuffle(topicPool([a], lm)).forEach(c => (by[conceptOf(c.h)] = by[conceptOf(c.h)] || []).push(c));
+  const groups = shuffle(Object.keys(by)).slice(0, 5).map(k => by[k]), out = [];
+  for (let i = 0; out.length < 5 && groups.some(g => g[i]); i++) groups.forEach(g => { if (g[i] && out.length < 5) out.push(g[i]); });
+  return out.sort((x, y) => conceptOf(x.h) - conceptOf(y.h)).map(c => c.id);
+}
+function startProbe(a, lm){
+  const ids = probeIds(a, lm);
+  if (!ids.length) return toast('Ese LM todavía no tiene ejercicios.');
+  closeForm();
+  begin({kind:'previa', title:`Antes de ${AREA_BY_K[a].short} LM${lm}`, ids, probe:{a, lm}});
+}
+/* Lo que se ve sobre las slides: el resultado de las 5 previas, o la invitación a hacerlas */
+function probeLine(a, part){
+  const n = part.lm.match(/\d+/g).map(Number), rows = [];
+  for (let lm = n[0]; lm <= n[n.length - 1]; lm++){
+    const r = practice.probe[`${a}-lm${lm}`];
+    if (r) rows.push(`<span>LM${lm} · ${probeText(r)}</span>`);
+    else if (canProbe(a, lm)) rows.push(`<button class="link" data-probe="${a}:${lm}">LM${lm}: 5 preguntas antes →</button>`);
+  }
+  return rows.length ? `<p class="probe">${rows.join('')}</p>` : '';
+}
+function startTopic(areas, n, lm, task, pool = topicPool(areas, lm)){
   const h = practice.hist;
   const rank = c => (!h[c.id] ? 2 : h[c.id].last === 0 ? 3 : 0) + Math.random();
-  const ids = topicPool(areas, lm).map(c => [rank(c), c.id]).sort((x, y) => y[0] - x[0]).slice(0, n).map(x => x[1]);
+  const ids = pool.map(c => [rank(c), c.id]).sort((x, y) => y[0] - x[0]).slice(0, n).map(x => x[1]);
   if (!ids.length) return toast('No hay ejercicios para esa selección.');
   begin({kind:'tema', title:'Por tema · ' + (areas.length > 2 ? 'mixto' : areas.map(a => AREA_BY_K[a].short).join(' + ')), ids, task});
 }
@@ -298,11 +336,12 @@ function choose(k){
   const study = run.mode === 'estudio';
   if (study && run.ans[run.i] !== null) return;
   run.ans[run.i] = k;
-  if (study){
+  if (!study) keepExam();
+  else if (run.kind !== 'previa'){   // lo que aún no estudias no cuenta como error
     record(q, k); persist('practice');
     if (k !== q.ans && ['tema', 'errores', 'lms'].includes(run.kind)) toCard(q);
     else if (k === q.ans && run.kind === 'errores' && q.mock) reviewedRight(q);
-  } else keepExam();
+  }
   render();
 }
 /* why: 'ask' el alumno pide terminar · 'time' se acabó el tiempo · 'grade' calificar incompleto */
@@ -311,10 +350,11 @@ function finish(why){
   if (why === 'ask' && blank && isExam(run)){ run.asking = true; return render(); }
   if (why === 'ask' && blank && (run.kind === 'ritmo' || (run.kind === 'lms' && run.limit)) && !confirm(`Te faltan ${blank}. ¿Terminar?`)) return;
   stopClock();
-  const qs = run.ids.map(question), by = {}, byArea = {};
+  const qs = run.ids.map(question), by = {}, byArea = {}, seen = {};
   let ok = 0;
   qs.forEach((q, i) => {
     const hit = run.ans[i] === q.ans; if (hit) ok++;
+    if (run.kind === 'parcial'){ const h = practice.hist[q.id], was = !h ? 'new' : h.last ? 'right' : 'wrong'; seen[was] = seen[was] || [0, 0]; seen[was][1]++; if (hit) seen[was][0]++; }
     for (const [map, key] of [[by, q.lm], [byArea, q.area]]){ map[key] = map[key] || [0, 0]; map[key][1]++; if (hit) map[key][0]++; }
     if (run.mode === 'examen' && run.ans[i] !== null) record(q, run.ans[i]);
   });
@@ -324,6 +364,12 @@ function finish(why){
     n:qs.length, ok, pct, by:run.kind === 'mock' ? by : {}, byArea:run.kind === 'parcial' ? byArea : {}, secs:run.elapsed || null, pauses:run.pauses, pausedSecs:run.pausedSecs,
     partial:!complete, wrong:run.ids.filter((id, i) => run.ans[i] !== qs[i].ans), mine:run.ans.filter((a, i) => a !== qs[i].ans)};
   if (run.kind === 'lms') result.byLm = by;   // solo para verlo: no cuenta como mock del área
+  if (run.kind === 'parcial') result.seen = seen;
+  if (run.kind === 'previa'){
+    const all = [...new Set(qs.map(q => conceptOf(q.los)))], miss = new Set(qs.filter((q, i) => run.ans[i] !== q.ans).map(q => conceptOf(q.los)));
+    Object.assign(result, {probe:run.probe, slow:all.filter(c => miss.has(c)), fast:all.filter(c => !miss.has(c))});
+    practice.probe[`${run.probe.a}-lm${run.probe.lm}`] = {date:todayStr(), slow:result.slow, fast:result.fast};
+  }
   if (run.kind === 'lms' && run.limit) practice.exams.push(result);
   else if (isExam(run)){
     practice.exams.push(result); saved = null; persist('session');
@@ -338,15 +384,26 @@ function saveForLater(){ keepExam(); stopClock(); run = null; push(); go('hoy');
 
 /* ---------- pantallas ---------- */
 const solution = (q, chosen) => `<div class="exp">${chosen === q.ans ? '✅ <b>Correct.</b> ' : `❌ <b>Answer: ${LETTERS[q.ans]}.</b> `}${money(q.exp)}</div>${q.calc ? `<div class="calc"><b>BA II Plus</b><br>${q.calc}</div>` : ''}`;
+const whyRow = id => `<div class="chips why"><span class="muted small">¿Por qué fallaste?</span>${WHY.map(([k, l]) => `<button class="chip ${(practice.why[id] || {}).w === k ? 'on' : ''}" data-why="${k}" data-id="${id}">${l}</button>`).join('')}</div>`;
 function wrongList(x){
   return x.wrong.map((id, j) => {
     const q = question(id), a = x.mine[j];
     if (!q || (a === null && q.mock && !mockDone(q.area))) return '';   // lo que no contestó de un área protegida no se muestra
     return `<div class="card"><p class="muted small">${tag(AREA_BY_K[q.area].short, `var(--a-${q.area})`)}LM${q.lm}${q.los ? ' · ' + esc(q.los) : ''} · ${a === null ? 'sin contestar' : 'elegiste ' + LETTERS[a]} · correcta ${LETTERS[q.ans]}</p>
-      <div class="stem">${money(q.q)}</div>${q.opts.map((o, k) => `<p class="ro ${k === q.ans ? 'good' : ''}">${LETTERS[k]}. ${money(o)}</p>`).join('')}${solution(q, a)}</div>`;
+      <div class="stem">${money(q.q)}</div>${q.opts.map((o, k) => `<p class="ro ${k === q.ans ? 'good' : ''}">${LETTERS[k]}. ${money(o)}</p>`).join('')}${solution(q, a)}${whyRow(id)}</div>`;
   }).join('');
 }
+const SEEN = {right:'Las habías acertado antes', wrong:'Las habías fallado', new:'Nunca las habías contestado'};
+/* Antes de un LM no hay calificación: solo qué leer despacio */
+function probeResult(x){
+  const {a, lm} = x.probe, part = AREA_BY_K[a].parts.indexOf(partOf(a, lm));
+  const hard = [...new Set(x.wrong.map(id => question(id).los.split('·').pop().trim()))];
+  return `<div class="card"><h2>${esc(x.title)}</h2><p class="stem">${probeText(x)}</p>
+    ${hard.length ? `<p class="muted small">Con calma: ${esc(hard.join(', '))}.</p>` : ''}<p class="muted small">Son los números de concepto de las slides. No cuenta como error.</p>
+    <div class="row">${part < 0 ? '' : `<button class="btn primary" data-slides="${a}" data-part="${part}">Ver slides →</button>`}<button class="btn" data-act="leave">Listo</button></div></div>`;
+}
 function resultView(){
+  if (run.over.kind === 'previa') return probeResult(run.over);
   const x = run.over, bars = Object.keys(x.byArea || {}).length ? Object.entries(x.byArea).map(([a, v]) => [AREA_BY_K[a].short, v])
     : Object.entries(x.byLm || x.by || {}).map(([lm, v]) => ['LM' + lm, v]);
   const again = retryIds(x).length;
@@ -354,6 +411,7 @@ function resultView(){
     <p class="big ${x.pct >= 70 ? 'ok' : 'red'}">${x.pct}% <small>(${x.ok}/${x.n})</small></p>
     <p class="muted">${x.secs ? 'Tiempo: ' + clockText(x.secs) : ''}${x.pauses ? ` · ${x.pauses} pausa(s), ${clockText(x.pausedSecs)}` : ''}</p>
     <table>${bars.map(([l, [o, n]]) => `<tr><td>${esc(l)}</td><td>${o}/${n}</td><td class="${o / n >= .7 ? 'ok' : 'red'}">${Math.round(100 * o / n)}%</td></tr>`).join('')}</table>
+    ${x.seen ? `<p class="muted small">${Object.keys(SEEN).filter(k => x.seen[k]).map(k => `${SEEN[k]}: ${x.seen[k][0]}/${x.seen[k][1]}`).join(' · ')}</p>` : ''}
     <div class="row"><button class="btn primary" data-act="leave">Listo</button>${again ? `<button class="btn" data-act="retry">Reintentar mis errores (${again})</button>` : ''}</div></div>`
     : `<div class="card"><h2>${esc(run.title)}</h2><div class="row"><button class="btn" data-act="leave">← Volver</button>${again ? `<button class="btn" data-act="retry">Reintentar mis errores (${again})</button>` : ''}</div></div>`}${wrongList(x)}`;
 }
@@ -374,7 +432,7 @@ function renderRun(){
     ${run.paused ? '<p class="stem">En pausa. Las preguntas se muestran al seguir.</p>' : `
     <div class="stem">${money(q.q)}</div>
     ${q.opts.map((o, k) => `<button class="opt ${shown ? (k === q.ans ? 'good' : k === a ? 'bad' : '') : a === k ? 'sel' : ''}" data-pick="${k}" ${shown ? 'disabled' : ''}><b>${LETTERS[k]}</b><span>${money(o)}</span></button>`).join('')}
-    ${shown ? solution(q, a) : ''}
+    ${shown ? solution(q, a) + (a !== q.ans && run.kind !== 'previa' ? whyRow(q.id) : '') : ''}
     <div class="row between"><button class="btn" data-act="prev" ${run.i ? '' : 'disabled'}>←</button>
       <button class="btn" data-act="end">Terminar</button>
       ${last ? '<button class="btn primary" data-act="end">Calificar</button>' : '<button class="btn primary" data-act="next">Siguiente →</button>'}</div>`}
@@ -383,12 +441,12 @@ function renderRun(){
   typeset(app);
 }
 function topicView(){
-  const a = pr.area, mods = [...new Set(topicPool([a], 0).map(c => c.lm))].sort((x, y) => x - y);
-  const pool = topicPool([a], pr.lm);
+  const a = pr.area, mix = a === 'mix', mods = mix ? [] : [...new Set(topicPool([a], 0).map(c => c.lm))].sort((x, y) => x - y);
+  const pool = mix ? mixPool() : topicPool([a], pr.lm);
   const seen = pool.filter(c => practice.hist[c.id]).length, errs = errorIds().length;
   return `<div class="card"><h2>Ejercicios por tema</h2>
-    <div class="chips">${AREA_KEYS.map(k => `<button class="chip ${k === a ? 'on' : ''}" data-area="${k}">${esc(AREA_BY_K[k].short)}</button>`).join('')}</div>
-    <div class="chips"><button class="chip ${pr.lm ? '' : 'on'}" data-lm="0">Todos</button>${mods.filter(Boolean).map(m => `<button class="chip ${pr.lm === m ? 'on' : ''}" data-lm="${m}">LM${m}</button>`).join('')}</div>
+    <div class="chips"><button class="chip ${mix ? 'on' : ''}" data-area="mix">Mixto</button>${AREA_KEYS.map(k => `<button class="chip ${k === a ? 'on' : ''}" data-area="${k}">${esc(AREA_BY_K[k].short)}</button>`).join('')}</div>
+    ${mix ? '' : `<div class="chips"><button class="chip ${pr.lm ? '' : 'on'}" data-lm="0">Todos</button>${mods.filter(Boolean).map(m => `<button class="chip ${pr.lm === m ? 'on' : ''}" data-lm="${m}">LM${m}</button>`).join('')}</div>`}
     <div class="chips">${[10, 20, 40].map(n => `<button class="chip ${pr.n === n ? 'on' : ''}" data-n="${n}">${n} preguntas</button>`).join('')}</div>
     <p class="muted small">${pool.length} ejercicios · ${seen} ya vistos. Lo que falles regresa mañana como tarjeta.</p>
     <div class="row"><button class="btn primary" data-act="topic">Empezar</button></div></div>
@@ -459,7 +517,7 @@ function importHistory(text){
 }
 
 const PRACTICE_ACTS = {
-  topic:() => startTopic([pr.area], pr.n, pr.lm), ritmo:() => startRitmo(), errors:() => startErrors(),
+  topic:() => pr.area === 'mix' ? startTopic(AREA_KEYS, pr.n, 0, undefined, mixPool()) : startTopic([pr.area], pr.n, pr.lm), ritmo:() => startRitmo(), errors:() => startErrors(),
   prev:() => { run.i--; keepExam(); render(); }, next:() => { run.i++; keepExam(); render(); },
   end:() => finish('ask'), grade:() => finish('grade'), keep:() => { run.asking = false; render(); }, save:saveForLater,
   pause:() => { run.paused = !run.paused; if (run.paused) run.pauses++; keepExam(); render(); },
