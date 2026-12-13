@@ -19,9 +19,8 @@ function renderTask(t, opts = {}){
   const isDone = !!done[t.k], sc = log[t.k] && log[t.k].score;
   const score = isDone && scorable(t) ? `<label class="score">Tu % <input type="number" min="0" max="100" inputmode="numeric" data-score="${t.k}" value="${typeof sc === 'number' ? sc : ''}"></label>` : '';
   return `<div class="item ${isDone ? 'done' : ''}">
-    <input type="checkbox" class="check" data-key="${t.k}" ${isDone ? 'checked' : ''} aria-label="Completada: ${esc(t.text)}">
     <div class="body">
-      <p class="title">${esc(shortTitle(t))}</p>
+      <label class="tick"><input type="checkbox" class="check" data-key="${t.k}" ${isDone ? 'checked' : ''} aria-label="Completada: ${esc(t.text)}"><span class="title">${esc(shortTitle(t))}</span></label>
       <div class="meta">${areaTag(t)}<span>${t.min} min</span>${opts.late ? `<span>del ${esc(fmtDateShort(t.date))}</span>` : ''}${taskLinks(t)}${score}</div>
     </div></div>`;
 }
@@ -86,6 +85,13 @@ function scoreCard(){
     <div class="chips">${[50, 60, 70, 80, 90, 100].map(v => `<button class="chip" data-pct="${v}" data-for="${k}">${v}%</button>`).join('')}</div>
     <div class="row"><label class="score">Otro % <input type="number" min="0" max="100" inputmode="numeric" data-score="${k}"></label><button class="link" data-later="${k}">Luego</button></div></div>`;
 }
+/* El análisis semanal deja hasta tres cosas concretas */
+function actionsCard(){
+  const list = analysis && analysis.acciones;
+  if (!Array.isArray(list) || !list.length || diffDays(analysis.date || todayStr(), todayStr()) > 8) return '';
+  const top = list.slice(0, 3);
+  return `<div class="card"><details id="acciones"><summary>${top.length === 1 ? '1 acción' : top.length + ' acciones'} de la semana</summary><ul class="small">${top.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details></div>`;
+}
 function pageToday(){
   const t = todayStr(), p = computePace(ALL, done, log, t);
   const items = ALL.filter(x => x.date === t), late = ALL.filter(x => isLate(x, t));
@@ -94,15 +100,14 @@ function pageToday(){
   const n = focusRounds[t] || 0, goal = pomosFor(t), {cur, rest} = dayRounds();
   const head = !cur ? '🎉 Terminaste lo de hoy.' : n >= goal * PER_POMO ? `Cumpliste tus ${goal} pomodoros 🎉` : `Pomodoro ${Math.floor(n / PER_POMO) + 1} de ${goal} · ronda ${n % PER_POMO + 1}`;
   return `
-  ${saved ? `<div class="card warn"><b>Tienes un examen a medias:</b> ${esc(saved.title)} · ${saved.ans.filter(x => x !== null).length}/${saved.ids.length} contestadas
-    <div class="row"><button class="btn primary" data-act="resume">Seguir</button></div></div>` : ''}
+  ${savedCard()}
   <div class="hero">
     <div class="hero-top"><span>${esc(fmtDateLong(t))}</span><span class="days">${Math.max(0, diffDays(t, EXAM))} días al examen</span></div>
     <p class="hero-title">${head}</p>
     <div class="meter"><i style="width:${pct}%"></i></div>
     <p class="hero-sub">${total ? `Hoy: ${fmtH(made)} de ${fmtH(total)} h (${pct}%)` : 'Hoy es día libre.'}</p>
   </div>
-  ${scoreCard()}
+  ${scoreCard()}${actionsCard()}
   <div class="card pomo" id="pomo"></div>
   ${pomoCards(cur, rest)}
   ${p.status === 'ok' || p.status === 'ahead' ? `<button class="card verdict ${p.status}" data-go="avance"><b>${PACE_TEXT[p.status][0]}</b><span>${esc(balance(p))} →</span></button>` : '<button class="card verdict" data-go="avance"><b>📈 Cómo voy →</b></button>'}
@@ -178,8 +183,9 @@ function mastery(){
   }).join('')}</div>`;
 }
 function examHistory(){
-  if (!practice.exams.length) return '<p class="muted">Aún no hay exámenes registrados.</p>';
-  return `<div class="scroll"><table><tr><th>Fecha</th><th>Examen</th><th>Resultado</th><th>Tiempo</th><th></th></tr>${[...practice.exams].reverse().map(x => `<tr>
+  const exams = practice.exams.filter(x => !blankExam(x));
+  if (!exams.length) return '<p class="muted">Aún no hay exámenes registrados.</p>';
+  return `<div class="scroll"><table><tr><th>Fecha</th><th>Examen</th><th>Resultado</th><th>Tiempo</th><th></th></tr>${exams.reverse().map(x => `<tr>
     <td>${esc(fmtDateShort(x.date))}</td><td>${esc(x.title)}${x.partial ? ' (incompleto)' : ''}</td><td><b>${x.pct}%</b> (${x.ok}/${x.n})</td>
     <td>${x.secs ? Math.round(x.secs / 60) + ' min' : '—'}${x.pauses ? ` · ${x.pauses} pausa${x.pauses > 1 ? 's' : ''}` : ''}</td>
     <td>${x.wrong && x.wrong.length ? `<button class="link" data-review="${x.id}">Errores</button>` : ''}</td></tr>`).join('')}</table></div>`;
@@ -202,11 +208,12 @@ function noScoreCard(){
   if (!ts.length) return '';
   return `<div class="card"><details id="sinpct"><summary>Practices sin % (${ts.length})</summary>${ts.map(t => { const [, a, lm] = t.k.match(PRACTICE_K); return `<div class="row between"><span>${esc(AREA_BY_K[a].short)} · LM${lm}</span><label class="score">% <input type="number" min="0" max="100" inputmode="numeric" data-score="${t.k}"></label></div>`; }).join('')}</details></div>`;
 }
+const avanceTabs = () => `<div class="seg">${[['avance', 'Avance'], ['plan', 'Plan']].map(([k, l]) => `<button class="${ui.page === k ? 'on' : ''}" data-go="${k}">${l}</button>`).join('')}</div>`;
 function pageProgress(){
   const t = todayStr(), p = computePace(ALL, done, log, t);
   const minDone = ALL.filter(x => done[x.k]).reduce((s, x) => s + x.min, 0);
   const kpi = (label, value) => `<div class="kpi"><span>${label}</span><b>${value}</b></div>`;
-  return `
+  return `${avanceTabs()}
   <div class="card verdict ${p.status}"><b>${PACE_TEXT[p.status][0]}</b><span>${PACE_TEXT[p.status][1]}</span></div>
   ${gainsCard()}
   <div class="kpis">
@@ -268,7 +275,7 @@ function pagePlan(){
   const subs = [['semana', 'Semana'], ['mes', 'Mes'], ['hitos', 'Hitos'], ['todo', 'Todo el plan']];
   const body = ui.sub === 'semana' ? planWeek() : ui.sub === 'mes' ? planMonth() : ui.sub === 'todo' ? planAll()
     : `<div class="card">${MILESTONES.filter(m => m.date >= todayStr()).map(renderMilestone).join('') || '<p class="muted">No quedan hitos.</p>'}</div>`;
-  return `<div class="seg">${subs.map(([k, l]) => `<button class="${ui.sub === k ? 'on' : ''}" data-sub="${k}">${l}</button>`).join('')}</div>${body}`;
+  return `${avanceTabs()}<div class="chips">${subs.map(([k, l]) => `<button class="chip ${ui.sub === k ? 'on' : ''}" data-sub="${k}">${l}</button>`).join('')}</div>${body}`;
 }
 
 /* ---------- Material ---------- */
@@ -333,7 +340,7 @@ function render(){
     const open = openNames();
     $('app').innerHTML = PAGES[ui.page]();
     openDetails(open);
-    document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === ui.page));
+    document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === (ui.page === 'plan' ? 'avance' : ui.page)));
     if (ui.page === 'avance') renderChart();
     if (ui.page === 'hoy') drawPomo();
     if (ui.page === 'practicar' || ui.page === 'mocks') typeset($('app'));
@@ -431,8 +438,22 @@ function drawClock(){
   const f = $('floatTime');
   if (f) f.textContent = pomoClock();
 }
+/* La pantalla no se apaga mientras corre un reloj: bloqueado, el navegador lo detiene y la alarma no suena */
+let wake = null, waking = false;
+const clockRunning = () => !!pomo.timer || !!(run && !run.over && run.limit && !run.paused);
+async function keepAwake(){
+  const api = window.navigator && window.navigator.wakeLock;
+  if (!api || document.hidden || waking) return;
+  if (clockRunning() && !wake){
+    waking = true;
+    try { const w = await api.request('screen'); wake = w; w.addEventListener('release', () => { if (wake === w) wake = null; }); } catch (e) {}
+    waking = false;
+    if (wake && !clockRunning()) keepAwake();   // se pausó mientras se pedía
+  } else if (!clockRunning() && wake){ const w = wake; wake = null; w.release().catch(() => {}); }
+}
 /* El reloj en marcha acompaña en todas las páginas; en Hoy ya está la tarjeta, y un examen con reloj lleva el suyo */
 function drawFloat(){
+  keepAwake();
   const box = $('float');
   if (!box) return;
   const exam = run && !run.over && run.limit && MOCK_KINDS.includes(run.kind);
@@ -470,8 +491,8 @@ function bindFloat(){
   window.addEventListener('pointermove', e => {
     const g = floatGrab;
     if (!g || !e.isPrimary || (!g.spot && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 8)) return;   // menos de 8 px es un toque
-    const page = document.documentElement;
-    g.spot = floatSpot(e.clientX - g.dx, e.clientY - g.dy, box.offsetWidth, box.offsetHeight, page.clientWidth, page.clientHeight);
+    const page = document.documentElement, menu = $('viewer').hidden ? document.querySelector('.tabbar').offsetHeight : 0;
+    g.spot = floatSpot(e.clientX - g.dx, e.clientY - g.dy, box.offsetWidth, box.offsetHeight, page.clientWidth, page.clientHeight - menu);
     placeFloat(g.spot);
   });
   const drop = () => {
@@ -575,7 +596,7 @@ function loadPomo(){
 }
 
 /* ---------- eventos ---------- */
-const ACTS = {pomo:pomoToggle, fullDeck:() => setFull(true), exitFull:() => setFull(false), goHoy:() => { closeForm(); run = null; pr.pick = null; go('hoy'); }, pomoReset, roundDone:() => finishRound(true), roundMiss:() => finishRound(false), skipRest, logout:() => logout(), closeForm:() => { closeForm(); render(); }, prevSlide:() => turnSlide(-1), nextSlide:() => turnSlide(1), resume:() => resumeExam()};
+const ACTS = {pomo:pomoToggle, fullDeck:() => setFull(true), exitFull:() => setFull(false), goHoy:() => { closeForm(); run = null; pr.pick = null; go('hoy'); }, pomoReset, roundDone:() => finishRound(true), roundMiss:() => finishRound(false), skipRest, logout:() => logout(), closeForm:() => { closeForm(); render(); }, prevSlide:() => turnSlide(-1), nextSlide:() => turnSlide(1), resume:() => resumeExam(), discard:() => discardExam()};
 function onClick(e){
   const b = e.target.closest('button, [data-nav]');
   if (!b) return;
@@ -622,7 +643,7 @@ function start(){
   /* Lo que llega de otro dispositivo no debe cambiar una pantalla de examen ni un formulario abierto */
   let paint = null;
   store.onRemote = () => { clearTimeout(paint); paint = setTimeout(() => { if (!run && !$('search') && $('viewer').hidden) render(); }, 100); };
-  const refresh = () => { if (!document.hidden) sync(); else { saveLast(); push(); } };
+  const refresh = () => { if (!document.hidden){ sync(); keepAwake(); } else { saveLast(); push(); } };
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('pagehide', saveLast);
   window.addEventListener('online', refresh);

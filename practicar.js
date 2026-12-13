@@ -111,17 +111,17 @@ function cardsView(){
   const c = cur.c;
   if (!answered || answered.id !== c.id){ answered = {id:c.id, choice:null}; shownAt = Date.now(); }
   const shown = answered.choice !== null;
-  const grades = (list) => list.map(([g, l], i) => `<button class="btn ${i ? '' : 'primary'}" data-grade="${g}">${l}</button>`).join('');
+  const grades = (list) => list.map(([g, l]) => `<button class="btn ${list.length > 1 ? '' : 'primary'}" data-grade="${g}">${l}</button>`).join('');   // las tres pesan igual
   let body, actions = '';
   if (c.t === 'm'){
     body = `<div class="stem">${money(c.q)}</div>${c.o.map((o, i) => `<button class="opt ${!shown ? '' : i === c.c ? 'good' : i === answered.choice ? 'bad' : ''}" data-opt="${i}" ${shown ? 'disabled' : ''}><b>${LETTERS[i]}</b><span>${money(o)}</span></button>`).join('')}`;
-    if (shown){ body += `<div class="exp">${money(c.e)}</div>${c.calc ? `<div class="calc"><b>BA II Plus</b><br>${c.calc}</div>` : ''}${answered.choice !== c.c ? whyRow(c.id) : ''}`; actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
+    if (shown){ body += `${answered.choice !== c.c ? whyRow(c.id) : ''}<div class="exp">${money(c.e)}</div>${c.calc ? `<div class="calc"><b>BA II Plus</b><br>${c.calc}</div>` : ''}`; actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
   } else {
     body = `<p class="muted small">${esc(c.h)}</p><div class="stem">${money(c.q)}</div>`;
     if (shown){ body += `<div class="exp">${money(c.e)}</div>`; actions = grades([['knew', 'La sabía'], ['guess', 'Adiviné'], ['wrong', 'No la sabía']]); }
     else actions = '<button class="btn primary" data-opt="0">Ver respuesta</button>';
   }
-  return `<div class="card"><p class="muted small">${esc(AREA_BY_K[c.a].short)}${c.lm ? ' · LM' + c.lm : ''} · ${cur.repeat ? 'otra vez' : (d.seen + 1) + ' de ' + d.total}</p>${body}<div class="row">${actions}</div></div>`;
+  return `<div class="card play"><p class="muted small">${esc(AREA_BY_K[c.a].short)}${c.lm ? ' · LM' + c.lm : ''} · ${cur.repeat ? 'otra vez' : (d.seen + 1) + ' de ' + d.total}</p>${body}<div class="dock">${actions}</div></div>`;
 }
 function grade(g){
   const d = cardState.day, cur = currentCard();
@@ -183,8 +183,10 @@ function begin(cfg){
   go(run.page);
 }
 const isExam = r => r && (r.kind === 'mock' || r.kind === 'parcial') && r.mode === 'examen';
+const answeredAny = r => r.ans.some(x => x !== null);
+const blankExam = x => x.ok === 0 && !!x.mine && x.mine.length === x.n && x.mine.every(a => a === null);
 function keepExam(){
-  if (!isExam(run)) return;
+  if (!isExam(run) || !answeredAny(run)) return;
   run.at = Date.now(); saved = clone(run); persist('session');
 }
 function stopClock(){ clearInterval(ticker); ticker = null; }
@@ -196,11 +198,14 @@ function startClock(){
     if (!run) return stopClock();
     if (run.paused){ run.pausedSecs++; return; }
     run.elapsed++;
-    if (run.limit) run.left = run.end ? Math.max(0, Math.round((run.end - Date.now()) / 1000)) : run.left - 1;
+    if (run.limit){
+      run.left = run.end ? Math.max(0, Math.round((run.end - Date.now()) / 1000)) : run.left - 1;
+      run.t = run.t || []; run.t[run.i] = (run.t[run.i] || 0) + 1;   // segundos en cada pregunta
+    }
     const el = document.getElementById('clock');
     if (el){ el.textContent = '⏱ ' + clockText(run.limit ? Math.max(0, run.left) : run.elapsed); el.classList.toggle('red', !!run.limit && run.left < 120); }
     if (run.limit && run.left <= 0) finish('time');
-    else if (isExam(run) && ++n % 5 === 0){ run.at = Date.now(); saved = clone(run); saveLocal(); }
+    else if (isExam(run) && answeredAny(run) && ++n % 5 === 0){ run.at = Date.now(); saved = clone(run); saveLocal(); }
   }, 1000);
 }
 /* El reloj no corre con el panel cerrado; más de 2 min fuera cuentan como pausa */
@@ -225,6 +230,10 @@ function resumeExam(){
   } else countAway();
   if (run.left <= 0) return finish('time');
   startClock(); go('mocks');
+}
+function discardExam(){
+  if (!saved || !confirm(`¿Descartar «${saved.title}»? Sus respuestas se pierden.`)) return;
+  saved = null; persist('session'); render();
 }
 function canReplace(){
   if (!saved) return true;
@@ -321,7 +330,7 @@ function startErrors(task){
   begin({kind:'errores', title:'Repaso de errores', ids, task});
 }
 function showReview(a){
-  const x = [...practice.exams].reverse().find(e => a.parcial ? e.parcial === a.parcial : e.area === a.area);
+  const x = [...practice.exams].reverse().find(e => (a.parcial ? e.parcial === a.parcial : e.area === a.area) && !blankExam(e));
   if (!x || !x.wrong || !x.wrong.length){ run = null; render(); return toast('No hay errores registrados de ese examen.'); }
   review(x);
 }
@@ -348,7 +357,7 @@ function choose(k){
 function finish(why){
   const blank = run.ans.filter(x => x === null).length;
   if (why === 'ask' && blank && isExam(run)){ run.asking = true; return render(); }
-  if (why === 'ask' && blank && (run.kind === 'ritmo' || (run.kind === 'lms' && run.limit)) && !confirm(`Te faltan ${blank}. ¿Terminar?`)) return;
+  if (why === 'ask' && blank && !isExam(run) && !confirm(`Te faltan ${blank}. ¿Terminar?`)) return;
   stopClock();
   const qs = run.ids.map(question), by = {}, byArea = {}, seen = {};
   let ok = 0;
@@ -365,15 +374,18 @@ function finish(why){
     partial:!complete, wrong:run.ids.filter((id, i) => run.ans[i] !== qs[i].ans), mine:run.ans.filter((a, i) => a !== qs[i].ans)};
   if (run.kind === 'lms') result.byLm = by;   // solo para verlo: no cuenta como mock del área
   if (run.kind === 'parcial') result.seen = seen;
+  if (run.limit && MOCK_KINDS.includes(run.kind)) result.t = run.ids.map((id, i) => [id, (run.t && run.t[i]) || 0]);
   if (run.kind === 'previa'){
     const all = [...new Set(qs.map(q => conceptOf(q.los)))], miss = new Set(qs.filter((q, i) => run.ans[i] !== q.ans).map(q => conceptOf(q.los)));
     Object.assign(result, {probe:run.probe, slow:all.filter(c => miss.has(c)), fast:all.filter(c => !miss.has(c))});
     practice.probe[`${run.probe.a}-lm${run.probe.lm}`] = {date:todayStr(), slow:result.slow, fast:result.fast};
   }
-  if (run.kind === 'lms' && run.limit) practice.exams.push(result);
+  const empty = !answeredAny(run);
+  if (run.kind === 'lms' && run.limit){ if (!empty) practice.exams.push(result); }
   else if (isExam(run)){
-    practice.exams.push(result); saved = null; persist('session');
-    if (complete && run.task) completeTask(run.task, pct);
+    if (!empty) practice.exams.push(result);
+    saved = null; persist('session');
+    if (complete && !empty && run.task) completeTask(run.task, pct);
   } else if (complete && run.task && !(run.task.startsWith('er-') && !qs.length)) completeTask(run.task);
   persist('practice');
   run = {kind:'resultado', title:run.title, over:result, page:run.page};
@@ -402,6 +414,15 @@ function probeResult(x){
     ${hard.length ? `<p class="muted small">Con calma: ${esc(hard.join(', '))}.</p>` : ''}<p class="muted small">Son los números de concepto de las slides. No cuenta como error.</p>
     <div class="row">${part < 0 ? '' : `<button class="btn primary" data-slides="${a}" data-part="${part}">Ver slides →</button>`}<button class="btn" data-act="leave">Listo</button></div></div>`;
 }
+/* En examen hay 90 s por pregunta: dónde se te fue el tiempo */
+function timeText(x){
+  const timed = (x.t || []).map(([id, s], i) => ({id, s, i})).filter(q => q.s);
+  if (!timed.length) return '';
+  const avg = Math.round(timed.reduce((n, q) => n + q.s, 0) / timed.length), over = timed.filter(q => q.s > SEC_PER_Q).length, wrong = new Set(x.wrong);
+  const slow = [...timed].sort((p, q) => q.s - p.s).slice(0, 5);
+  return `<p class="muted small">Por pregunta: ${avg} s en promedio · ${over} pasaron de ${SEC_PER_Q} s</p>
+    <p class="muted small">Las más lentas: ${slow.map(q => `P${q.i + 1} ${clockText(q.s)} ${wrong.has(q.id) ? '❌' : '✅'}`).join(' · ')}</p>`;
+}
 function resultView(){
   if (run.over.kind === 'previa') return probeResult(run.over);
   const x = run.over, bars = Object.keys(x.byArea || {}).length ? Object.entries(x.byArea).map(([a, v]) => [AREA_BY_K[a].short, v])
@@ -412,6 +433,7 @@ function resultView(){
     <p class="muted">${x.secs ? 'Tiempo: ' + clockText(x.secs) : ''}${x.pauses ? ` · ${x.pauses} pausa(s), ${clockText(x.pausedSecs)}` : ''}</p>
     <table>${bars.map(([l, [o, n]]) => `<tr><td>${esc(l)}</td><td>${o}/${n}</td><td class="${o / n >= .7 ? 'ok' : 'red'}">${Math.round(100 * o / n)}%</td></tr>`).join('')}</table>
     ${x.seen ? `<p class="muted small">${Object.keys(SEEN).filter(k => x.seen[k]).map(k => `${SEEN[k]}: ${x.seen[k][0]}/${x.seen[k][1]}`).join(' · ')}</p>` : ''}
+    ${timeText(x)}
     <div class="row"><button class="btn primary" data-act="leave">Listo</button>${again ? `<button class="btn" data-act="retry">Reintentar mis errores (${again})</button>` : ''}</div></div>`
     : `<div class="card"><h2>${esc(run.title)}</h2><div class="row"><button class="btn" data-act="leave">← Volver</button>${again ? `<button class="btn" data-act="retry">Reintentar mis errores (${again})</button>` : ''}</div></div>`}${wrongList(x)}`;
 }
@@ -424,17 +446,17 @@ function renderRun(){
   const ask = run.asking ? `<div class="card warn"><b>Te faltan ${run.ids.length - answeredN} preguntas.</b> ¿Calificas así o lo guardas para seguir?
     <div class="row"><button class="btn primary" data-act="save">Guardar y seguir luego</button><button class="btn" data-act="grade">Calificar incompleto</button><button class="btn" data-act="keep">Volver</button></div>
     <p class="muted small">Un examen incompleto no marca la tarea.</p></div>` : '';
-  app.innerHTML = `${ask}<div class="card">
+  app.innerHTML = `${ask}<div class="card play">
     <div class="qhead"><b>${esc(run.title)}</b><span id="clock" class="clock">⏱ ${clockText(run.limit ? Math.max(0, run.left) : run.elapsed)}</span>
-      ${run.kind === 'mock' && !study ? `<button class="btn" data-act="pause">${run.paused ? '▶ Seguir' : '⏸ Pausa'}</button>` : ''}</div>
+      ${run.kind === 'mock' && !study ? `<button class="btn" data-act="pause">${run.paused ? '▶ Seguir' : '⏸ Pausa'}</button>` : ''}
+      <button class="btn" data-act="end">Terminar</button></div>
     <p class="muted small">Question ${run.i + 1} of ${run.ids.length}${run.mode === 'examen' ? '' : ` · ${esc(AREA_BY_K[q.area].short)}${q.lm ? ` · LM${q.lm} ${esc(lmName(q.area, q.lm))}` : ''}${q.los ? ' · ' + esc(q.los) : ''}`}</p>
     <div class="meter"><i style="width:${100 * answeredN / run.ids.length}%"></i></div>
     ${run.paused ? '<p class="stem">En pausa. Las preguntas se muestran al seguir.</p>' : `
     <div class="stem">${money(q.q)}</div>
     ${q.opts.map((o, k) => `<button class="opt ${shown ? (k === q.ans ? 'good' : k === a ? 'bad' : '') : a === k ? 'sel' : ''}" data-pick="${k}" ${shown ? 'disabled' : ''}><b>${LETTERS[k]}</b><span>${money(o)}</span></button>`).join('')}
-    ${shown ? solution(q, a) + (a !== q.ans && run.kind !== 'previa' ? whyRow(q.id) : '') : ''}
-    <div class="row between"><button class="btn" data-act="prev" ${run.i ? '' : 'disabled'}>←</button>
-      <button class="btn" data-act="end">Terminar</button>
+    ${shown ? (a !== q.ans && run.kind !== 'previa' ? whyRow(q.id) : '') + solution(q, a) : ''}
+    <div class="dock"><button class="btn" data-act="prev" ${run.i ? '' : 'disabled'}>←</button>
       ${last ? '<button class="btn primary" data-act="end">Calificar</button>' : '<button class="btn primary" data-act="next">Siguiente →</button>'}</div>`}
   </div>
   ${isExam(run) && !run.paused ? `<div class="card grid">${run.ids.map((id, i) => `<button class="num ${run.ans[i] !== null ? 'on' : ''} ${i === run.i ? 'now' : ''}" data-jump="${i}">${i + 1}</button>`).join('')}</div>` : ''}`;
@@ -494,7 +516,7 @@ function examsView(){
       <textarea id="histBox" rows="3" aria-label="Historial copiado"></textarea><button class="btn" data-act="import">Importar</button></details></div>`;
 }
 const savedCard = () => saved ? `<div class="card warn"><b>A medias:</b> ${esc(saved.title)} · ${saved.ans.filter(x => x !== null).length}/${saved.ids.length}
-    <div class="row"><button class="btn primary" data-act="resume">Seguir</button></div></div>` : '';
+    <div class="row"><button class="btn primary" data-act="resume">Seguir</button><button class="btn" data-act="discard">Descartar</button></div></div>` : '';
 function pageMocks(){ return savedCard() + (pr.pick && mockDone(pr.pick.area) ? pickView() : examsView()); }
 function pagePractice(){
   const tabs = [['tarjetas', 'Tarjetas de hoy'], ['tema', 'Por tema']];

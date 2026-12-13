@@ -146,7 +146,7 @@ test('parciales: 15 o 20 por área, sin repetir', () => {
 });
 test('parcial reabierto sigue descontando tiempo; al agotarse se califica', () => {
   const d = device(fakeGitHub());
-  d.run(`AREA_KEYS.forEach(a => { done[a + '-mock'] = true; }); startParcial(1)`);
+  d.run(`AREA_KEYS.forEach(a => { done[a + '-mock'] = true; }); startParcial(1); choose((question(run.ids[0]).ans + 1) % 3)`);
   d.run(`run = null`); d.advance(600);
   d.run(`resumeExam()`);
   assert.strictEqual(d.run(`run.left`), 90 * 60 - 600);
@@ -462,6 +462,52 @@ test('mixto: solo lo que ya estudiaste', () => {
   const d = device(fakeGitHub());
   d.run(`done['c-lm1-p'] = true; done['e-lm2-p'] = true; pr.area = 'mix'; PRACTICE_ACTS.topic()`);
   assert.deepStrictEqual([...new Set(d.run(`run.ids.map(id => question(id).area + question(id).lm)`))].sort(), ['c1', 'e2']);
+});
+test('un examen sin respuestas no se guarda ni entra al historial', () => {
+  const d = device(fakeGitHub());
+  d.run(`startMock('c', 'examen')`);
+  assert.strictEqual(d.run(`saved`), null);
+  d.run(`finish('grade')`);
+  assert.deepStrictEqual([d.run(`practice.exams.length`), d.run(`!!done['c-mock']`)], [0, false]);
+  d.run(`practice.exams.push({id:'v', kind:'mock', area:'f', title:'Mock FSA', date:'2026-12-12', n:2, ok:0, pct:0, partial:true, wrong:['a', 'b'], mine:[null, null]})`);
+  assert(!d.run(`examHistory()`).includes('Mock FSA'));
+});
+test('descartar un examen a medias', () => {
+  const d = device(fakeGitHub());
+  d.run(`startMock('c', 'examen'); choose(1); saveForLater()`);
+  assert(d.run(`savedCard()`).includes('data-act="discard"'));
+  d.run(`ACTS.discard()`);
+  assert.strictEqual(d.run(`saved`), null);
+});
+test('tiempo por pregunta: promedio, pasadas de 90 s y las más lentas', () => {
+  const d = device(fakeGitHub());
+  d.run(`startMock('c', 'examen')`); answer(d, 50);
+  d.run(`run.t = []; run.t[0] = 200; run.t[1] = 40; finish('ask')`);
+  assert.strictEqual(d.run(`practice.exams[0].t.length`), 50);
+  assert(d.els.app.innerHTML.includes('120 s en promedio · 1 pasaron de 90 s'));
+  assert(d.els.app.innerHTML.includes('P1 3:20'));
+});
+test('terminar con preguntas sin contestar pregunta antes', () => {
+  const d = device(fakeGitHub());
+  d.run(`startTopic(['fi'], 10); window.confirm = () => false; finish('ask')`);
+  assert.strictEqual(d.run(`run.kind`), 'tema');
+});
+test('pantalla encendida mientras corre un reloj y se suelta al pausar', async () => {
+  const d = device(fakeGitHub()), log = [];
+  d.ctx.navigator = {wakeLock:{request:async () => { log.push('pide'); return {addEventListener(){}, release:async () => { log.push('suelta'); }}; }}};
+  d.run(`startRound()`); await d.run(`keepAwake()`);
+  d.run(`creditFocus(); stopTimer()`); await d.run(`keepAwake()`);
+  assert.deepStrictEqual(log, ['pide', 'suelta']);
+});
+test('Plan vive en Avance y las acciones del análisis salen en Hoy', () => {
+  const d = device(fakeGitHub());
+  assert(d.run(`ui.page = 'plan'; pagePlan()`).includes('data-go="avance"'));
+  assert.strictEqual(d.run(`actionsCard()`), '');
+  d.run(`analysis = {date:'2026-12-11', text:'x', acciones:['Uno', 'Dos', 'Tres', 'Cuatro']}`);
+  const card = d.run(`actionsCard()`);
+  assert(card.includes('3 acciones de la semana') && card.includes('Tres') && !card.includes('Cuatro'));
+  d.run(`analysis.date = '2026-11-20'`);
+  assert.strictEqual(d.run(`actionsCard()`), '');
 });
 test('unión: conserva las marcas de ambos y respeta las quitadas', () => {
   const d = device(fakeGitHub());
