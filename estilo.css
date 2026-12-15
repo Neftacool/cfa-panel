@@ -259,8 +259,8 @@ body.calc-open .topbar,body.calc-open .tabbar,body.calc-open #float{display:none
 #calc .cd-top{font-size:calc(11px*var(--cs));height:calc(13px*var(--cs));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #calc .cd-main{font-size:calc(24px*var(--cs));font-weight:700;line-height:1.1;white-space:nowrap;overflow:hidden}
 #calc .calc-pad{flex:1;min-height:0;display:grid;grid-template-columns:repeat(5,1fr);grid-template-rows:repeat(9,1fr);gap:4px}
-#calc .ck{position:relative;display:flex;align-items:flex-end;justify-content:center;border:0;border-radius:6px;padding:0 0 2px;background:#3a3f4d;color:#fff;font-size:calc(13px*var(--cs));font-weight:700;min-height:0;overflow:hidden}
-#calc .ck small{position:absolute;top:1px;left:0;right:0;text-align:center;font-size:calc(8px*var(--cs));font-weight:600;color:#f0b45a;line-height:1;white-space:nowrap}
+#calc .ck{position:relative;display:flex;align-items:flex-end;justify-content:center;border:0;border-radius:6px;padding:0 0 2px;background:#3a3f4d;color:#fff;font-size:min(calc(13px*var(--cs)),16px);font-weight:700;min-height:0;overflow:hidden}
+#calc .ck small{position:absolute;top:1px;left:0;right:0;text-align:center;font-size:min(calc(8px*var(--cs)),10px);font-weight:600;color:#f0b45a;line-height:1;white-space:nowrap}
 #calc .ck span{line-height:1}
 #calc .ck:active{filter:brightness(1.4)}
 #calc .kn{background:#eef0f5;color:#1d2129}

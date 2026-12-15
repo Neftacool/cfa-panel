@@ -4,7 +4,7 @@
 const CALC_KEY = 'cfa-calc', CALC_BTN_KEY = 'cfa-calc-btn';
 let calcEngine = null, calcOpen = false, calcDrag = null;
 
-/* Tamaño: s vale 1 en el tamaño de siempre (el mínimo). En el celular la calculadora crece hacia arriba hasta 70% del alto;
+/* Tamaño: s vale 1 en el tamaño de siempre (el mínimo). En el celular la calculadora crece hacia arriba hasta 80% del alto;
    en la computadora flota y crece en proporción hasta 85% del alto. Todo (teclas y letras) escala con --cs.
    El tamaño y el lugar se guardan en este dispositivo. */
 const CALC_SIZE_KEY = 'cfa-calc-size', CALC_POS_KEY = 'cfa-calc-pos', CALC_W = 360;
@@ -12,7 +12,7 @@ let calcS = 1;
 const calcWide = () => typeof window.matchMedia === 'function' && window.matchMedia('(min-width:760px)').matches;
 function calcLimits(H, W, wide){
   const base = Math.min(0.52 * H, 430);
-  const max = wide ? Math.min(2, 0.85 * H / base, 0.9 * W / CALC_W) : 0.7 * H / base;
+  const max = wide ? Math.min(2, 0.85 * H / base, 0.9 * W / CALC_W) : 0.8 * H / base;
   return {base, max:Math.max(1, max)};
 }
 function calcClamp(s, H, W, wide){ return Math.min(calcLimits(H, W, wide).max, Math.max(1, Number.isFinite(s) ? s : 1)); }
