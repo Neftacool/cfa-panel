@@ -573,6 +573,22 @@ test('calculadora: el botón solo sale con una pregunta en pantalla; memorias y 
   otro.run(`calcPress('RCL'); calcPress('1')`);
   assert.strictEqual(otro.run(`calcGet().view().main`), '9.0000');
 });
+test('calculadora: el tamaño parte del actual como mínimo y crece hasta 70% (celular) u 85% (computadora)', () => {
+  const d = device(fakeGitHub());
+  const lim = (H, W, wide) => d.run(`calcLimits(${H}, ${W}, ${wide})`);
+  assert(Math.abs(lim(740, 390, false).base - 384.8) < 0.1);
+  assert(Math.abs(lim(740, 390, false).max - 0.7 * 740 / 384.8) < 0.001);
+  assert.strictEqual(lim(900, 1400, true).base, 430);
+  assert(Math.abs(lim(900, 1400, true).max - 0.85 * 900 / 430) < 0.001);
+  assert(lim(900, 500, true).max < lim(900, 1400, true).max);               // una ventana angosta limita el ancho
+  assert.strictEqual(d.run(`calcClamp(0.4, 740, 390, false)`), 1);          // nunca menos que hoy
+  assert.strictEqual(d.run(`calcClamp(NaN, 740, 390, false)`), 1);          // un valor guardado roto no la descompone
+  assert(Math.abs(d.run(`calcClamp(9, 740, 390, false)`) - lim(740, 390, false).max) < 1e-9);
+  const w = d.run(`(() => { let w = {}; window.innerHeight = 740; window.innerWidth = 390; document.documentElement.style = {setProperty(k, v){ w[k] = v; }}; calcApply(1.2); return w; })()`);
+  assert.strictEqual(w['--cs'], '1.200');
+  assert.strictEqual(w['--calch'], (384.8 * 1.2).toFixed(1) + 'px');
+  assert.strictEqual(w['--calcw'], '432.0px');
+});
 
 (async () => {
   let failed = 0;

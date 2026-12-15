@@ -4,6 +4,73 @@
 const CALC_KEY = 'cfa-calc', CALC_BTN_KEY = 'cfa-calc-btn';
 let calcEngine = null, calcOpen = false, calcDrag = null;
 
+/* Tamaño: s vale 1 en el tamaño de siempre (el mínimo). En el celular la calculadora crece hacia arriba hasta 70% del alto;
+   en la computadora flota y crece en proporción hasta 85% del alto. Todo (teclas y letras) escala con --cs.
+   El tamaño y el lugar se guardan en este dispositivo. */
+const CALC_SIZE_KEY = 'cfa-calc-size', CALC_POS_KEY = 'cfa-calc-pos', CALC_W = 360;
+let calcS = 1;
+const calcWide = () => typeof window.matchMedia === 'function' && window.matchMedia('(min-width:760px)').matches;
+function calcLimits(H, W, wide){
+  const base = Math.min(0.52 * H, 430);
+  const max = wide ? Math.min(2, 0.85 * H / base, 0.9 * W / CALC_W) : 0.7 * H / base;
+  return {base, max:Math.max(1, max)};
+}
+function calcClamp(s, H, W, wide){ return Math.min(calcLimits(H, W, wide).max, Math.max(1, Number.isFinite(s) ? s : 1)); }
+function calcApply(s){
+  const H = window.innerHeight, W = window.innerWidth, wide = calcWide();
+  calcS = calcClamp(s, H, W, wide);
+  const st = document.documentElement.style;
+  st.setProperty('--calch', (calcLimits(H, W, wide).base * calcS).toFixed(1) + 'px');
+  st.setProperty('--calcw', (CALC_W * calcS).toFixed(1) + 'px');
+  st.setProperty('--cs', calcS.toFixed(3));
+}
+function calcSaved(){ return parseFloat(localStorage.getItem(CALC_SIZE_KEY)); }
+/* En la computadora vuelve a su lugar guardado; en el celular siempre va abajo. */
+function calcPlace(){
+  const box = document.getElementById('calc');
+  if (!box) return;
+  let spot = null;
+  if (calcWide()){ try { spot = JSON.parse(localStorage.getItem(CALC_POS_KEY)); } catch (e) { spot = null; } }
+  placeFloat(spot && typeof spot.x === 'number' && typeof spot.y === 'number' ? spot : null, box);
+}
+/* Franja de arriba: en el celular, arrastrarla cambia el alto; en la computadora la mueve. El borde de arriba (computadora) cambia el tamaño. */
+function calcBindDrag(box){
+  const head = box.querySelector('.calc-head'), edge = box.querySelector('.calc-edge');
+  let g = null;
+  const down = e => {
+    if (e.button || !e.isPrimary || e.target.closest('[data-ck-close]')) return;
+    const r = box.getBoundingClientRect();
+    g = {mode:(e.currentTarget === edge || !calcWide()) ? 'size' : 'move', x:e.clientX, y:e.clientY, dx:e.clientX - r.left, dy:e.clientY - r.top, h:r.height, left:r.left, bottom:r.bottom, moved:false, spot:null, size:false};
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* sin captura también funciona */ }
+    e.preventDefault();
+  };
+  const move = e => {
+    if (!g || !e.isPrimary || (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 3)) return;   // menos de 3 px es un toque
+    g.moved = true;
+    const page = document.documentElement, wide = calcWide();
+    if (g.mode === 'move'){
+      g.spot = floatSpot(e.clientX - g.dx, e.clientY - g.dy, box.offsetWidth, box.offsetHeight, page.clientWidth, page.clientHeight);
+      placeFloat(g.spot, box);
+    } else {
+      calcApply((g.h + g.y - e.clientY) / calcLimits(window.innerHeight, window.innerWidth, wide).base);
+      g.size = true;
+      if (wide){   // la orilla de abajo y la de la izquierda se quedan donde están
+        g.spot = floatSpot(g.left, g.bottom - box.offsetHeight, box.offsetWidth, box.offsetHeight, page.clientWidth, page.clientHeight);
+        placeFloat(g.spot, box);
+      }
+    }
+  };
+  const up = () => {
+    if (!g) return;
+    try {
+      if (g.size) localStorage.setItem(CALC_SIZE_KEY, calcS.toFixed(3));
+      if (g.spot) localStorage.setItem(CALC_POS_KEY, JSON.stringify(g.spot));
+    } catch (err) { /* sin espacio: se pierde solo el guardado */ }
+    g = null;
+  };
+  [head, edge].forEach(el => { el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); });
+}
+
 function calcGet(){
   if (!calcEngine){
     try { calcEngine = Calc.create(localStorage.getItem(CALC_KEY) || undefined); } catch (e) { calcEngine = Calc.create(); }   // create() lee el texto guardado
@@ -41,9 +108,10 @@ function calcBuild(){
   box = document.createElement('div');
   box.id = 'calc'; box.hidden = true;
   box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Calculadora BA II Plus');
-  box.innerHTML = `<div class="calc-head"><b>BA II Plus</b><button class="calc-x" data-ck-close aria-label="Cerrar la calculadora">✕</button></div>
+  box.innerHTML = `<div class="calc-edge" aria-hidden="true"></div><div class="calc-head"><i class="calc-grip" aria-hidden="true"></i><b>BA II Plus</b><button class="calc-x" data-ck-close aria-label="Cerrar la calculadora">✕</button></div>
     <div id="calcScreen" class="calc-screen" aria-live="polite"></div><div class="calc-pad">${calcKeys()}</div>`;
   document.body.appendChild(box);
+  calcBindDrag(box);
   box.addEventListener('click', e => {
     if (e.target.closest('[data-ck-close]')) return calcClose();
     const b = e.target.closest('[data-ck]');
@@ -66,7 +134,7 @@ function calcSetOpen(on){
   const box = calcBuild();
   box.hidden = !on;
   document.body.classList.toggle('calc-open', on);
-  if (on) calcPaint();
+  if (on){ calcApply(calcSaved()); calcPlace(); calcPaint(); }
   drawCalc();
 }
 function calcClose(){ calcSetOpen(false); }
@@ -84,4 +152,5 @@ function bindCalc(){
   if (!btn || calcDrag) return;
   calcDrag = makeDraggable(btn, CALC_BTN_KEY, calcView);
   btn.addEventListener('click', () => calcSetOpen(true));
+  window.addEventListener('resize', () => { if (calcOpen){ calcApply(calcS); calcPlace(); } });
 }
