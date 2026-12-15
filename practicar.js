@@ -5,7 +5,7 @@ const SEC_PER_Q = 90, LETTERS = ['A', 'B', 'C'];
 const cardById = new Map(CARDS.map(c => [c.id, c]));
 const MOCKQ = new Map();
 AREA_KEYS.forEach(a => MOCKS[a].questions.forEach(q => MOCKQ.set(q.id, Object.assign({area:a, mock:true}, q))));
-const exercise = c => ({id:c.id, area:c.a, lm:c.lm, los:c.h, q:c.q, opts:c.o, ans:c.c, exp:c.e});
+const exercise = c => ({id:c.id, area:c.a, lm:c.lm, los:c.h, q:c.q, opts:c.o, ans:c.c, exp:c.e, x:c.x});
 function question(id){ return MOCKQ.get(id) || (cardById.has(id) && cardById.get(id).t === 'm' ? exercise(cardById.get(id)) : null); }
 
 const pr = {tab:'tarjetas', area:'q', lm:0, n:10, pick:null};   // pick = «Elegir LMs» de un mock
@@ -41,7 +41,7 @@ const unlocked = c => !!done[`${c.a}-lm${c.lm}-p`];   // solo lo que ya estudió
 /* Un error de mock repasado también es tarjeta: se arma con la pregunta del mock */
 function cardItem(id){
   const q = MOCKQ.get(id);
-  return cardById.get(id) || (q && {id, t:'m', a:q.area, lm:q.lm, h:q.los, q:q.q, o:q.opts, c:q.ans, e:q.exp, calc:q.calc});
+  return cardById.get(id) || (q && {id, t:'m', a:q.area, lm:q.lm, h:q.los, q:q.q, o:q.opts, c:q.ans, e:q.exp, calc:q.calc, x:q.x});
 }
 const lmKey = c => `${c.a}-lm${c.lm}`;
 /* Lo estudiado en los últimos 4 días (por el día en que marcaste su Practice) */
@@ -115,7 +115,7 @@ function cardsView(){
   let body, actions = '';
   if (c.t === 'm'){
     body = `<div class="stem">${money(c.q)}</div>${c.o.map((o, i) => `<button class="opt ${!shown ? '' : i === c.c ? 'good' : i === answered.choice ? 'bad' : ''}" data-opt="${i}" ${shown ? 'disabled' : ''}><b>${LETTERS[i]}</b><span>${money(o)}</span></button>`).join('')}`;
-    if (shown){ body += `${answered.choice !== c.c ? whyRow(c.id) : ''}<div class="exp">${money(c.e)}</div>${c.calc ? `<div class="calc"><b>BA II Plus</b><br>${c.calc}</div>` : ''}`; actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
+    if (shown){ body += explain({x:c.x, correct:c.c, chosen:answered.choice, old:c.e, calc:c.calc, head:false}) + (answered.choice !== c.c ? whyRow(c.id) : ''); actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
   } else {
     body = `<p class="muted small">${esc(c.h)}</p><div class="stem">${money(c.q)}</div>`;
     if (shown){ body += `<div class="exp">${money(c.e)}</div>`; actions = grades([['knew', 'La sabía'], ['guess', 'Adiviné'], ['wrong', 'No la sabía']]); }
@@ -395,7 +395,25 @@ function finish(why){
 function saveForLater(){ keepExam(); stopClock(); run = null; push(); go('hoy'); }
 
 /* ---------- pantallas ---------- */
-const solution = (q, chosen) => `<div class="exp">${chosen === q.ans ? '✅ <b>Correct.</b> ' : `❌ <b>Answer: ${LETTERS[q.ans]}.</b> `}${money(q.exp)}</div>${q.calc ? `<div class="calc"><b>BA II Plus</b><br>${q.calc}</div>` : ''}`;
+/* Explicación en bloques: Fórmula (o Regla) → Paso a paso → Tu respuesta; plegados: «¿Y las otras?» y las teclas.
+   Sin `x` (área aún sin entregar) se muestra el texto de siempre. */
+function explain({x, correct, chosen, old, calc, head = true}){
+  const mark = !head ? '' : chosen === correct ? '✅ <b>Correct.</b> ' : `❌ <b>Answer: ${LETTERS[correct]}.</b> `;
+  const keys = (x && x.k) || (calc ? `<div class="calc"><b>BA II Plus</b><br>${calc}</div>` : '');
+  if (!x) return `<div class="exp">${mark}${money(old)}</div>${calc ? `<div class="calc"><b>BA II Plus</b><br>${calc}</div>` : ''}`;
+  const block = (cls, title, body) => `<div class="xb ${cls}"><b class="xt">${title}</b>${body}</div>`;
+  const notes = x.n || [], mine = chosen !== null && chosen !== undefined && chosen !== correct ? notes.find(n => n[0] === LETTERS[chosen]) : null;
+  const others = notes.filter(n => n !== mine);
+  let h = mark ? `<p class="xhead">${mark}</p>` : '';
+  if (x.f) h += block('xf', x.f.length > 1 ? 'Fórmulas' : 'Fórmula', x.f.map(([name, tex]) => `<div class="xfn">${esc(name)}</div><div class="xtex">$$${tex}$$</div>`).join(''));
+  if (x.r) h += block('xr', 'Regla', `<p>${money(x.r)}</p>`);
+  if (x.s) h += block('xs', 'Paso a paso', x.s.map(l => `<p>${money(l)}</p>`).join(''));
+  if (mine) h += block('xw', `Tu respuesta (${mine[0]})`, `<p>${money(mine[1])}</p>`);
+  if (others.length) h += `<details class="xd"><summary>¿Y las otras?</summary>${others.map(n => `<p><b>${n[0]}.</b> ${money(n[1])}</p>`).join('')}</details>`;
+  if (keys) h += `<details class="xd"><summary>Teclas BA II Plus</summary>${keys}</details>`;
+  return `<div class="xp">${h}</div>`;
+}
+const solution = (q, chosen) => explain({x:q.x, correct:q.ans, chosen, old:q.exp, calc:q.calc});
 const whyRow = id => `<div class="chips why"><span class="muted small">¿Por qué fallaste?</span>${WHY.map(([k, l]) => `<button class="chip ${(practice.why[id] || {}).w === k ? 'on' : ''}" data-why="${k}" data-id="${id}">${l}</button>`).join('')}</div>`;
 function wrongList(x){
   return x.wrong.map((id, j) => {
@@ -455,7 +473,7 @@ function renderRun(){
     ${run.paused ? '<p class="stem">En pausa. Las preguntas se muestran al seguir.</p>' : `
     <div class="stem">${money(q.q)}</div>
     ${q.opts.map((o, k) => `<button class="opt ${shown ? (k === q.ans ? 'good' : k === a ? 'bad' : '') : a === k ? 'sel' : ''}" data-pick="${k}" ${shown ? 'disabled' : ''}><b>${LETTERS[k]}</b><span>${money(o)}</span></button>`).join('')}
-    ${shown ? (a !== q.ans && run.kind !== 'previa' ? whyRow(q.id) : '') + solution(q, a) : ''}
+    ${shown ? solution(q, a) + (a !== q.ans && run.kind !== 'previa' ? whyRow(q.id) : '') : ''}
     <div class="dock"><button class="btn" data-act="prev" ${run.i ? '' : 'disabled'}>←</button>
       ${last ? '<button class="btn primary" data-act="end">Calificar</button>' : '<button class="btn primary" data-act="next">Siguiente →</button>'}</div>`}
   </div>

@@ -335,9 +335,9 @@ const detailName = s => s.parentNode.id || s.textContent;
 const openNames = () => [...document.querySelectorAll('#app details[open] > summary')].map(detailName);
 function openDetails(names){ document.querySelectorAll('#app details > summary').forEach(s => { if (names.includes(detailName(s))) s.parentNode.open = true; }); }
 function render(){
-  if (run && ui.page === run.page) renderRun();
+  const open = openNames();   // lo desplegado sigue abierto al volver a dibujar
+  if (run && ui.page === run.page){ renderRun(); openDetails(open); }
   else {
-    const open = openNames();
     $('app').innerHTML = PAGES[ui.page]();
     openDetails(open);
     document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === (ui.page === 'plan' ? 'avance' : ui.page)));
@@ -453,13 +453,14 @@ async function keepAwake(){
 }
 /* El reloj en marcha acompaña en todas las páginas; en Hoy ya está la tarjeta, y un examen con reloj lleva el suyo */
 function drawFloat(){
+  if (typeof drawCalc === 'function') drawCalc();
   keepAwake();
   const box = $('float');
   if (!box) return;
   const exam = run && !run.over && run.limit && MOCK_KINDS.includes(run.kind);
   box.hidden = pomo.phase === 'idle' || !!exam || (ui.page === 'hoy' && $('viewer').hidden);
   if (box.hidden){ box.innerHTML = ''; return; }
-  if (!floatGrab) placeFloat(floatPlaces()[floatView()]);
+  if (!clockDrag || !clockDrag.grab) placeFloat(floatPlaces()[floatView()]);
   const btn = (act, label, name, cls = 'ctl') => `<button class="${cls}" data-act="${act}" aria-label="${name}">${label}</button>`;
   const icon = pomo.phase === 'ask' ? '⏰' : pomo.phase === 'rest' ? '☕' : '🎯';
   box.innerHTML = `<button class="time" data-act="goHoy" aria-label="Ir a Hoy">${icon} <b id="floatTime">${pomoClock()}</b></button>${
@@ -469,41 +470,44 @@ function drawFloat(){
 /* El reloj se arrastra a donde estorbe menos. Su lugar se guarda como fracción del espacio libre (0 a 1),
    así sirve igual al girar el celular; las slides y las demás páginas guardan cada una el suyo. */
 const FLOAT_KEY = 'cfa-reloj', FLOAT_GAP = 6;   // 6 px: mismo margen que #float.moved en estilo.css
-let floatGrab = null;
+let clockDrag = null;
 const floatPlaces = () => { try { return JSON.parse(localStorage.getItem(FLOAT_KEY)) || {}; } catch (e) { return {}; } };
 const floatView = () => $('viewer').hidden ? 'paginas' : 'slides';
 function floatSpot(left, top, w, h, W, H){
   const part = (at, free) => free > 0 ? Math.min(1, Math.max(0, (at - FLOAT_GAP) / free)) : 0;
   return {x:part(left, W - w - 2 * FLOAT_GAP), y:part(top, H - h - 2 * FLOAT_GAP)};
 }
-function placeFloat(spot){
-  const box = $('float');
+function placeFloat(spot, box = $('float')){
   box.classList.toggle('moved', !!spot);
   if (spot){ box.style.setProperty('--x', spot.x); box.style.setProperty('--y', spot.y); }
 }
-function bindFloat(){
-  const box = $('float');
+/* Arrastrable genérico: lo usan el reloj y el botón de la calculadora. `key` es su clave en localStorage y `view()` dice cuál de sus lugares aplica. */
+function makeDraggable(box, key, view){
+  const places = () => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { return {}; } };
+  const d = {grab:null, places, place(){ if (!d.grab) placeFloat(places()[view()], box); }};
   box.addEventListener('pointerdown', e => {
     if (e.button || !e.isPrimary) return;
     const r = box.getBoundingClientRect();
-    floatGrab = {dx:e.clientX - r.left, dy:e.clientY - r.top, x:e.clientX, y:e.clientY, spot:null};
+    d.grab = {dx:e.clientX - r.left, dy:e.clientY - r.top, x:e.clientX, y:e.clientY, spot:null};
   });
   window.addEventListener('pointermove', e => {
-    const g = floatGrab;
+    const g = d.grab;
     if (!g || !e.isPrimary || (!g.spot && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 8)) return;   // menos de 8 px es un toque
     const page = document.documentElement, menu = $('viewer').hidden ? document.querySelector('.tabbar').offsetHeight : 0;
     g.spot = floatSpot(e.clientX - g.dx, e.clientY - g.dy, box.offsetWidth, box.offsetHeight, page.clientWidth, page.clientHeight - menu);
-    placeFloat(g.spot);
+    placeFloat(g.spot, box);
   });
   const drop = () => {
-    const g = floatGrab;
-    if (g && g.spot) localStorage.setItem(FLOAT_KEY, JSON.stringify(Object.assign(floatPlaces(), {[floatView()]:g.spot})));
-    setTimeout(() => { floatGrab = null; }, 0);   // el clic llega justo después de soltar
+    const g = d.grab;
+    if (g && g.spot) localStorage.setItem(key, JSON.stringify(Object.assign(places(), {[view()]:g.spot})));
+    setTimeout(() => { d.grab = null; }, 0);   // el clic llega justo después de soltar
   };
   window.addEventListener('pointerup', drop);
   window.addEventListener('pointercancel', drop);
-  box.addEventListener('click', e => { if (floatGrab && floatGrab.spot){ e.stopPropagation(); e.preventDefault(); } }, true);   // arrastrar no pulsa botones
+  box.addEventListener('click', e => { if (d.grab && d.grab.spot){ e.stopPropagation(); e.preventDefault(); } }, true);   // arrastrar no pulsa botones
+  return d;
 }
+function bindFloat(){ clockDrag = makeDraggable($('float'), FLOAT_KEY, floatView); if (typeof bindCalc === 'function') bindCalc(); }
 function drawPomo(){
   const el = $('pomo');
   if (el){

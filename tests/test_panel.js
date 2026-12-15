@@ -44,7 +44,7 @@ function device(hub, {today = '2026-12-12'} = {}){
   ctx.window = ctx; ctx.window.scrollTo = () => {}; ctx.window.addEventListener = () => {};
   Object.assign(ctx, {PLAN_DATA:plan, CARD_DATA:cards, MOCK_DATA:mocks});
   vm.createContext(ctx);
-  for (const f of ['github.js', 'nucleo.js', 'vistas.js', 'slides.js', 'practicar.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf-8'), ctx, {filename:f});
+  for (const f of ['github.js', 'nucleo.js', 'vistas.js', 'slides.js', 'practicar.js', 'calc.js', 'calcui.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf-8'), ctx, {filename:f});
   return {ctx, storage, run:code => vm.runInContext(code, ctx), advance:secs => { now += secs * 1000; }, els};
 }
 const tests = [];
@@ -532,6 +532,46 @@ test('dos dispositivos, sin internet y conflicto de escritura', async () => {
   hub.setOffline(false);
   reopened.run(`loadLocal()`); await reopened.run(`sync()`);
   assert.deepStrictEqual(Object.keys(hub.read('avance/progress.json').done).sort(), ['c-lm3-p', 'c-lm4-p', 'c-lm5-p']);
+});
+
+test('explicación: fórmula, regla, pasos, tu respuesta y plegables, en ese orden; sin x, el texto de siempre', () => {
+  const d = device(fakeGitHub());
+  const x = {f:[['Teorema de Bayes', 'a=b']], r:'regla uno', s:['paso uno', 'paso dos'], n:[['A', 'nota A'], ['B', 'nota B']], k:"<div class='keys'>teclas</div>"};
+  const h = d.run(`explain(${JSON.stringify({x, correct:2, chosen:0})})`);
+  const at = s => { const i = h.indexOf(s); assert(i >= 0, s); return i; };
+  assert(at('Fórmula') < at('Regla') && at('Regla') < at('Paso a paso') && at('Paso a paso') < at('Tu respuesta (A)') && at('Tu respuesta (A)') < at('¿Y las otras?') && at('¿Y las otras?') < at('Teclas BA II Plus'));
+  assert.strictEqual(h.split('nota A').length, 2);                                   // tu respuesta no se repite en «las otras»
+  assert(h.includes('nota B') && h.includes('$$a=b$$'));
+  assert(!d.run(`explain(${JSON.stringify({x, correct:2, chosen:2})})`).includes('Tu respuesta'));
+  const old = d.run(`explain(${JSON.stringify({correct:1, chosen:1, old:'texto viejo', calc:'1 [+] 1'})})`);
+  assert(old.includes('texto viejo') && old.includes('BA II Plus') && !old.includes('Paso a paso'));
+});
+test('explicación: no se ve antes de contestar ni en examen; los datos traen x en las áreas entregadas', () => {
+  const d = device(fakeGitHub());
+  d.run(`startTopic(['q'], 5, 0)`); d.run(`renderRun()`);
+  assert(!d.els.app.innerHTML.includes('class="xp"'));
+  d.run(`choose(0)`); d.run(`renderRun()`);
+  assert(d.els.app.innerHTML.includes('class="xp"'));
+  d.run(`startMock('q', 'examen'); choose(0); renderRun()`);
+  assert(!d.els.app.innerHTML.includes('class="xp"') && !d.els.app.innerHTML.includes('class="exp"'));
+  for (const a of ['q', 'e', 'c', 'f']){
+    const qs = mocks[a].questions;
+    assert(qs.every(q => q.x && (q.x.f || q.x.r || (q.x.s && q.x.s.length))), `${a}: hay preguntas sin fórmula, regla ni pasos`);
+  }
+  assert(cards.filter(c => c.t === 'm' && 'qecf'.includes(c.a.length === 1 ? c.a : '-')).every(c => c.x));
+});
+test('calculadora: el botón solo sale con una pregunta en pantalla; memorias y flujos se conservan', () => {
+  const d = device(fakeGitHub());
+  d.run(`document.querySelector = s => s.includes('div.stem') ? {} : null`);
+  d.run(`ui.page = 'practicar'; drawCalc()`); assert.strictEqual(d.els.calcBtn.hidden, false);
+  d.run(`ui.page = 'hoy'; drawCalc()`); assert.strictEqual(d.els.calcBtn.hidden, true);
+  d.run(`document.querySelector = () => null; ui.page = 'mocks'; drawCalc()`); assert.strictEqual(d.els.calcBtn.hidden, true);   // sin pregunta (resultados, pausa)
+  d.run(`calcPress('2'); calcPress('+'); calcPress('3'); calcPress('=')`);
+  assert.strictEqual(d.run(`calcGet().view().main`), '5.0000');
+  d.run(`calcPress('9'); calcPress('STO'); calcPress('1')`);
+  const otro = device(fakeGitHub()); Object.assign(otro.storage, d.storage);          // cerrar y abrir
+  otro.run(`calcPress('RCL'); calcPress('1')`);
+  assert.strictEqual(otro.run(`calcGet().view().main`), '9.0000');
 });
 
 (async () => {
