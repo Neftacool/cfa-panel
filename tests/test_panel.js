@@ -594,6 +594,7 @@ test('calculadora: el teclado (también el numérico) pulsa sus teclas', () => {
   const f = k => d.run(`calcKeyFor(${JSON.stringify(k)})`);
   assert.strictEqual(f('7'), '7'); assert.strictEqual(f('+'), 'ADD'); assert.strictEqual(f('-'), 'SUB');
   assert.strictEqual(f('*'), 'MUL'); assert.strictEqual(f('/'), 'DIV'); assert.strictEqual(f('Enter'), 'EQ');
+  assert.strictEqual(d.run(`calcKeyFor('Home', 'Numpad7')`), '7'); assert.strictEqual(d.run(`calcKeyFor('Unidentified', 'NumpadAdd')`), 'ADD');   // por su posición física
   assert.strictEqual(f('.'), 'DOT'); assert.strictEqual(f('Backspace'), 'BKSP'); assert.strictEqual(f('a'), null);
   const key = k => ({key:k, target:{tagName:'DIV'}, preventDefault(){ this.stopped = true; }});
   d.run(`calcOpen = false`);

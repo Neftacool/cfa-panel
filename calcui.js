@@ -149,13 +149,24 @@ function drawCalc(){
 const calcView = () => 'paginas';
 /* Teclado: con la calculadora abierta, los números y operadores del teclado (también el numérico) pulsan sus teclas. */
 const CALC_KB = {'.':'DOT', ',':'DOT', '+':'ADD', '-':'SUB', '*':'MUL', '/':'DIV', 'Enter':'EQ', '=':'EQ', 'Backspace':'BKSP', 'Delete':'CE', 'c':'CE', 'C':'CE', '(':'LP', ')':'RP', '^':'POW', '%':'%'};
-const calcKeyFor = k => /^\d$/.test(k) ? k : CALC_KB[k] || null;
+const CALC_PAD = {NumpadAdd:'ADD', NumpadSubtract:'SUB', NumpadMultiply:'MUL', NumpadDivide:'DIV', NumpadDecimal:'DOT', NumpadEnter:'EQ', NumpadComma:'DOT'};
+/* Primero lo que dice la tecla; si no sirve (otra distribución, Bloq Num apagado), su posición física en el teclado numérico. */
+function calcKeyFor(k, code){
+  if (/^\d$/.test(k)) return k;
+  if (CALC_KB[k]) return CALC_KB[k];
+  if (typeof code === 'string'){
+    const m = /^Numpad(\d)$/.exec(code);
+    if (m) return m[1];
+    return CALC_PAD[code] || null;
+  }
+  return null;
+}
 function calcKeyboard(e){
   if (!calcOpen || e.ctrlKey || e.altKey || e.metaKey) return;
   const t = e.target && e.target.tagName;
   if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') return;
   if (e.key === 'Escape'){ e.preventDefault(); return calcClose(); }
-  const id = calcKeyFor(e.key);
+  const id = calcKeyFor(e.key, e.code);
   if (!id) return;
   e.preventDefault();   // que Enter no vuelva a pulsar el último botón con foco
   calcPress(id);
@@ -168,6 +179,6 @@ function bindCalc(){
   if (!btn || calcDrag) return;
   calcDrag = makeDraggable(btn, CALC_BTN_KEY, calcView);
   btn.addEventListener('click', () => calcSetOpen(true));
-  document.addEventListener('keydown', calcKeyboard);
+  window.addEventListener('keydown', calcKeyboard, true);   // en la captura: ningún otro elemento se lo queda
   window.addEventListener('resize', () => { if (calcOpen){ calcApply(calcS); calcPlace(); } });
 }

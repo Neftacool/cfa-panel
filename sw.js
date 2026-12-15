@@ -1,5 +1,5 @@
 /* Primero la red; la copia guardada solo se usa sin conexión. Los datos privados no pasan por aquí. */
-const CACHE = 'panel-v3';
+const CACHE = 'panel-v4';
 const SHELL = ['./', 'index.html', 'estilo.css', 'github.js', 'inicio.js', 'nucleo.js', 'vistas.js', 'slides.js', 'practicar.js', 'calc.js', 'calcui.js', 'manifest.json', 'icon.svg'];
 const EXTERNAL = ['cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, {cache:'reload'})))).then(() => self.skipWaiting())));
