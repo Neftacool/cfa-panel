@@ -589,6 +589,20 @@ test('calculadora: el tamaño parte del actual como mínimo y crece hasta 80% (c
   assert.strictEqual(w['--calch'], (384.8 * 1.2).toFixed(1) + 'px');
   assert.strictEqual(w['--calcw'], '432.0px');
 });
+test('calculadora: el teclado (también el numérico) pulsa sus teclas', () => {
+  const d = device(fakeGitHub());
+  const f = k => d.run(`calcKeyFor(${JSON.stringify(k)})`);
+  assert.strictEqual(f('7'), '7'); assert.strictEqual(f('+'), 'ADD'); assert.strictEqual(f('-'), 'SUB');
+  assert.strictEqual(f('*'), 'MUL'); assert.strictEqual(f('/'), 'DIV'); assert.strictEqual(f('Enter'), 'EQ');
+  assert.strictEqual(f('.'), 'DOT'); assert.strictEqual(f('Backspace'), 'BKSP'); assert.strictEqual(f('a'), null);
+  const key = k => ({key:k, target:{tagName:'DIV'}, preventDefault(){ this.stopped = true; }});
+  d.run(`calcOpen = false`);
+  const cerrada = key('5'); d.ctx.calcKeyboard(cerrada); assert(!cerrada.stopped);          // cerrada: no toca el teclado
+  d.run(`calcOpen = true; document.querySelector = () => null`);
+  for (const k of ['2', '+', '3', 'Enter']) d.ctx.calcKeyboard(key(k));
+  assert.strictEqual(d.run(`calcGet().view().main`), '5.0000');
+  const campo = key('5'); campo.target.tagName = 'INPUT'; d.ctx.calcKeyboard(campo); assert(!campo.stopped);   // en un campo de texto no
+});
 
 (async () => {
   let failed = 0;

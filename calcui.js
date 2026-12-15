@@ -147,10 +147,27 @@ function drawCalc(){
   if (want && calcDrag && !calcDrag.grab) placeFloat(calcDrag.places()[calcView()], btn);
 }
 const calcView = () => 'paginas';
+/* Teclado: con la calculadora abierta, los números y operadores del teclado (también el numérico) pulsan sus teclas. */
+const CALC_KB = {'.':'DOT', ',':'DOT', '+':'ADD', '-':'SUB', '*':'MUL', '/':'DIV', 'Enter':'EQ', '=':'EQ', 'Backspace':'BKSP', 'Delete':'CE', 'c':'CE', 'C':'CE', '(':'LP', ')':'RP', '^':'POW', '%':'%'};
+const calcKeyFor = k => /^\d$/.test(k) ? k : CALC_KB[k] || null;
+function calcKeyboard(e){
+  if (!calcOpen || e.ctrlKey || e.altKey || e.metaKey) return;
+  const t = e.target && e.target.tagName;
+  if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') return;
+  if (e.key === 'Escape'){ e.preventDefault(); return calcClose(); }
+  const id = calcKeyFor(e.key);
+  if (!id) return;
+  e.preventDefault();   // que Enter no vuelva a pulsar el último botón con foco
+  calcPress(id);
+  calcPaint();
+  const b = document.querySelector(`#calc [data-ck="${id}"]`);   // la tecla se ve pulsada un instante
+  if (b){ b.classList.add('kb'); setTimeout(() => b.classList.remove('kb'), 120); }
+}
 function bindCalc(){
   const btn = document.getElementById('calcBtn');
   if (!btn || calcDrag) return;
   calcDrag = makeDraggable(btn, CALC_BTN_KEY, calcView);
   btn.addEventListener('click', () => calcSetOpen(true));
+  document.addEventListener('keydown', calcKeyboard);
   window.addEventListener('resize', () => { if (calcOpen){ calcApply(calcS); calcPlace(); } });
 }
