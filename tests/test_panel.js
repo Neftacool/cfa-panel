@@ -45,6 +45,7 @@ function device(hub, {today = '2026-12-12'} = {}){
   Object.assign(ctx, {PLAN_DATA:plan, CARD_DATA:cards, MOCK_DATA:mocks});
   vm.createContext(ctx);
   for (const f of ['github.js', 'nucleo.js', 'vistas.js', 'slides.js', 'practicar.js', 'calc.js', 'calcui.js']) vm.runInContext(fs.readFileSync(path.join(APP, f), 'utf-8'), ctx, {filename:f});
+  vm.runInContext('store.pulledAt = Date.now()', ctx);   // como si el avance acabara de bajar
   return {ctx, storage, run:code => vm.runInContext(code, ctx), advance:secs => { now += secs * 1000; }, els};
 }
 const tests = [];
@@ -604,6 +605,67 @@ test('calculadora: el teclado (también el numérico) pulsa sus teclas', () => {
   for (const k of ['2', '+', '3', 'Enter']) d.ctx.calcKeyboard(key(k));
   assert.strictEqual(d.run(`calcGet().view().main`), '5.0000');
   const campo = key('5'); campo.target.tagName = 'INPUT'; d.ctx.calcKeyboard(campo); assert(!campo.stopped);   // en un campo de texto no
+});
+
+test('ronda del día: no se arma sin bajar el avance y no repite lo contestado en otro dispositivo', async () => {
+  const hub = fakeGitHub(), cel = device(hub);
+  cel.run(`done['c-lm1-p'] = true; persist('progress'); startDay()`);
+  const hecha = cel.run(`cardState.day.queue[0]`);
+  cel.run(`currentCard(); grade('knew')`); await cel.run(`push()`);
+  const pc = device(hub, {today:'2026-12-13'});
+  hub.setOffline(true);
+  pc.run(`store.pulledAt = 0; done['c-lm1-p'] = true`);
+  assert(pc.run(`cardsView()`).includes('Esperando conexión'));
+  await pc.run(`store.chain`);
+  assert.strictEqual(pc.run(`cardState.day`), null);
+  hub.setOffline(false);
+  await pc.run(`sync()`);
+  assert(!pc.run(`cardsView()`).includes('Esperando'));
+  assert(pc.run(`cardState.day.queue.length`) > 0 && !pc.run(`cardState.day.queue`).includes(hecha));
+  hub.setOffline(true); pc.run(`store.pulledAt = 0`);                  // sin señal a media ronda: se sigue contestando
+  assert(!pc.run(`cardsView()`).includes('Esperando'));
+});
+test('tarjetas: al menos 8 nuevas de 20 (4 de 10) aunque sobren vencidas', () => {
+  const d = device(fakeGitHub(), {today:'2026-12-18'});
+  d.run(`AREA_KEYS.forEach(a => { for (let i = 1; i < 20; i++) done[a + '-lm' + i + '-p'] = true; })`);
+  d.run(`CARDS.slice(0, 60).forEach(c => { cardState.s[c.id] = {b:-1, f:1, due:'2026-12-15'}; })`);
+  for (const [day, size, min] of [['2026-12-18', 20, 8], ['2027-01-30', 10, 4]]){
+    const s = [...d.run(`buildSession('${day}')`)];
+    assert.strictEqual(s.length, size);
+    assert(s.filter(id => d.run(`!cardState.s['${id}']`)).length >= min, day);
+  }
+});
+test('⚑: la pregunta sale de las rondas, no cuenta como error y el reporte se sube', async () => {
+  const hub = fakeGitHub(), d = device(hub);
+  d.run(`done['c-lm1-p'] = true; persist('progress'); startDay()`);
+  let id = d.run(`currentCard().c.id`);
+  const total = d.run(`cardState.day.total`);
+  d.run(`flagging = '${id}'; flagDraft = 'clave mal'; sendFlag()`);
+  assert.deepStrictEqual([d.run(`cardState.day.total`), d.run(`cardState.day.queue.includes('${id}')`), d.run(`reported('${id}')`)], [total - 1, false, true]);
+  assert(!d.run(`buildSession('2026-12-12')`).includes(id) && !d.run(`topicPool(['c'], 1).map(c => c.id)`).includes(id));
+  id = d.run(`currentCard().c.id`);
+  d.run(`grade('wrong')`); d.run(`flagging = '${id}'; sendFlag()`);     // ya fallada: se descuenta
+  assert.deepStrictEqual([d.run(`cardState.day.seen`), d.run(`cardState.day.total`), d.run(`JSON.stringify(cardState.acc.c)`), d.run(`!!cardState.s['${id}']`)], [0, total - 2, '[0,0]', false]);
+  d.run(`startTopic(['c'], 10, 1); choose((question(run.ids[0]).ans + 1) % 3)`);
+  const q = d.run(`run.ids[0]`), started = d.run(`run.ids.length`);
+  d.run(`flagging = '${q}'; sendFlag()`);
+  assert.deepStrictEqual([d.run(`run.ids.length`), d.run(`errorIds().includes('${q}')`), d.run(`!!practice.hist['${q}']`)], [started - 1, false, false]);
+  await d.run(`push()`);
+  assert.strictEqual(hub.read('avance/reportes.json').items[q].estado, 'pendiente');
+  d.run(`unflag('${q}')`);
+  assert.strictEqual(d.run(`reported('${q}')`), false);
+});
+test('Revisión: la corrección de un reporte se aplica y la página muestra cambios y reportes', async () => {
+  const hub = fakeGitHub(), d = device(hub), c = cards.find(x => x.a === 'c');
+  hub.files['avance/reportes.json'] = {sha:'r1', text:JSON.stringify({items:{[c.id]:{at:'2026-12-12T01:00:00Z', date:'2026-12-12', estado:'corregida', a:'c', lm:c.lm, q:c.q, respuesta:'Se corrigió la opción B.', slide_pendiente:true, parche:{o:['x', 'y', 'z']}}}})};
+  await d.run(`sync()`);
+  assert.deepStrictEqual([...d.run(`cardById.get('${c.id}').o`)], ['x', 'y', 'z']);
+  d.run(`revTab = 'reportes'`);
+  const h = d.run(`pageReview()`);
+  assert(h.includes('Corregida') && h.includes('Se corrigió la opción B.') && !h.includes('Retirar'));
+  d.run(`revTab = 'cambios'; window.REV_DATA = {cambios:[{a:'q', lm:2, tipo:'corregida', antes:'uno', despues:'dos', motivo:'tres'}]}`);
+  assert(d.run(`pageReview()`).includes('1 corregida'));
+  assert(d.run(`pageProgress()`).includes('data-go="revision"'));
 });
 
 (async () => {

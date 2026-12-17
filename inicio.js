@@ -46,7 +46,8 @@ async function boot(){
       have = await Promise.all(['plan', 'cards', 'mocks'].map(n => cached(`contenido/${n}.json`)));
     }
     const [plan, cards, mocks] = have.map(x => JSON.parse(x.text));
-    Object.assign(window, {PLAN_DATA:plan, CARD_DATA:cards, MOCK_DATA:mocks});
+    const rev = await cached('contenido/revision.json');
+    Object.assign(window, {PLAN_DATA:plan, CARD_DATA:cards, MOCK_DATA:mocks, REV_DATA:rev ? JSON.parse(rev.text) : null});
     document.body.classList.remove('locked');
     for (const f of ['nucleo.js', 'vistas.js', 'slides.js', 'practicar.js', 'calc.js', 'calcui.js']) await script(f);
     start();

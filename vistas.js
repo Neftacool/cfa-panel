@@ -213,7 +213,9 @@ function pageProgress(){
   const t = todayStr(), p = computePace(ALL, done, log, t);
   const minDone = ALL.filter(x => done[x.k]).reduce((s, x) => s + x.min, 0);
   const kpi = (label, value) => `<div class="kpi"><span>${label}</span><b>${value}</b></div>`;
+  const open = Object.values(reports).filter(r => r.estado === 'pendiente').length;
   return `${avanceTabs()}
+  <button class="card verdict" data-go="revision"><b>🔎 Revisión de preguntas →</b><span>${open ? (open === 1 ? '1 reporte pendiente' : open + ' reportes pendientes') : 'Cambios y reportes'}</span></button>
   <div class="card verdict ${p.status}"><b>${PACE_TEXT[p.status][0]}</b><span>${PACE_TEXT[p.status][1]}</span></div>
   ${gainsCard()}
   <div class="kpis">
@@ -330,7 +332,7 @@ async function openForm(k){
 function closeForm(){ closeSlides(); $('viewer').hidden = true; $('viewer').innerHTML = ''; document.body.classList.remove('viewing'); ui.form = null; }
 
 /* ---------- navegación ---------- */
-const PAGES = {hoy:pageToday, practicar:() => pagePractice(), mocks:() => pageMocks(), avance:pageProgress, plan:pagePlan, material:pageMaterial};
+const PAGES = {hoy:pageToday, practicar:() => pagePractice(), mocks:() => pageMocks(), avance:pageProgress, plan:pagePlan, material:pageMaterial, revision:() => pageReview()};
 const detailName = s => s.parentNode.id || s.textContent;
 const openNames = () => [...document.querySelectorAll('#app details[open] > summary')].map(detailName);
 function openDetails(names){ document.querySelectorAll('#app details > summary').forEach(s => { if (names.includes(detailName(s))) s.parentNode.open = true; }); }
@@ -340,10 +342,10 @@ function render(){
   else {
     $('app').innerHTML = PAGES[ui.page]();
     openDetails(open);
-    document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === (ui.page === 'plan' ? 'avance' : ui.page)));
+    document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === (['plan', 'revision'].includes(ui.page) ? 'avance' : ui.page)));
     if (ui.page === 'avance') renderChart();
     if (ui.page === 'hoy') drawPomo();
-    if (ui.page === 'practicar' || ui.page === 'mocks') typeset($('app'));
+    if (['practicar', 'mocks', 'revision'].includes(ui.page)) typeset($('app'));
   }
   drawFloat(); saveLast();
 }
@@ -640,13 +642,14 @@ function start(){
   document.addEventListener('click', onClick);
   bindFloat();
   document.addEventListener('change', onChange);
+  document.addEventListener('input', e => { if (e.target.id === 'flagText') flagDraft = e.target.value; });
   document.addEventListener('input', e => { if (e.target.id === 'search'){ ui.query = e.target.value; $('monthList').innerHTML = monthList(); } });
   window.addEventListener('popstate', () => { if (backInFull()) return; closeForm(); ui.page = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'hoy'; render(); });
   let rz = null;
   window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(renderChart, 150); });
   /* Lo que llega de otro dispositivo no debe cambiar una pantalla de examen ni un formulario abierto */
   let paint = null;
-  store.onRemote = () => { clearTimeout(paint); paint = setTimeout(() => { if (!run && !$('search') && $('viewer').hidden) render(); }, 100); };
+  store.onRemote = () => { clearTimeout(paint); paint = setTimeout(() => { if (!run && !flagging && !$('search') && $('viewer').hidden) render(); }, 100); };
   const refresh = () => { if (!document.hidden){ sync(); keepAwake(); } else { saveLast(); push(); } };
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('pagehide', saveLast);

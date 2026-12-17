@@ -108,6 +108,7 @@ let focusParts = {}, focusRounds = {};   // minutos ya estudiados de una tarea s
 let cardState = {s:{}, day:null, last:null, acc:{}};
 let practice = {hist:{}, exams:[], probe:{}, why:{}};   // probe = 5 preguntas antes de un LM; why = por qué fallaste
 let saved = null;   // examen (mock o parcial) en curso
+let reports = {};   // ⚑ por id de pregunta; la revisión semanal les pone estado, respuesta y parche
 
 const scorable = t => /-lm\d+-p$|-mock2?$|-ex$|^sim\d-s2$/.test(t.k);
 const isLate = (t, today) => t.date < today && !done[t.k] && !isDaily(t);
@@ -116,6 +117,7 @@ const TOTAL_MIN = ALL.reduce((s, t) => s + t.min, 0);
 /* ---------- guardado: primero en el dispositivo; segundos después en cfa-datos (avance/<nombre>.json) ---------- */
 const DOCS = {
   progress:{get:() => ({done}), set:v => { done = v.done || {}; }},
+  reportes:{get:() => ({items:reports}), set:v => { reports = v.items || {}; applyFixes(); }},
   log:{get:() => ({entries:log}), set:v => { log = v.entries || {}; }},
   focus:{get:() => ({days:focusDays, parts:focusParts, rounds:focusRounds}), set:v => { focusDays = v.days || {}; focusParts = v.parts || {}; focusRounds = v.rounds || {}; }},
   cards:{get:() => cardState, set:v => { cardState = Object.assign({s:{}, day:null, last:null, acc:{}}, v);
@@ -139,7 +141,7 @@ function mergeDoc(name, base, mine, theirs){
 }
 
 const SYNC_KEY = 'cfa27_sync';
-const store = {base:{}, sha:{}, dirty:{}, timer:null, at:0, chain:Promise.resolve(), ready:false, onRemote:() => {}};
+const store = {base:{}, sha:{}, dirty:{}, timer:null, at:0, chain:Promise.resolve(), ready:false, pulledAt:0, waiting:false, onRemote:() => {}};
 function setStatus(text){ const el = document.getElementById('syncStatus'); if (el) el.textContent = text; }
 function saveLocal(){
   const docs = {};
@@ -208,7 +210,14 @@ async function pushNow(){
   }
 }
 function push(){ return Object.keys(store.dirty).length ? queued(pushNow) : store.chain; }
-function sync(){ return queued(async () => { await pullNow(); await pushNow(); }); }
+function sync(){
+  return queued(async () => {
+    await pullNow();
+    store.pulledAt = Date.now();
+    if (store.waiting){ store.waiting = false; store.onRemote(); }   // las tarjetas esperaban este momento
+    await pushNow();
+  });
+}
 
 function setCompleted(k, val){
   if (val){ done[k] = true; log[k] = Object.assign({}, log[k], {at:new Date().toISOString(), day:todayStr()}); }

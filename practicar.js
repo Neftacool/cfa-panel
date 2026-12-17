@@ -35,6 +35,53 @@ function mockTask(a, today){
   return second && done[a + '-mock'] && today >= second.date ? second.k : a + '-mock';
 }
 
+/* ---------- reportes (⚑) ---------- */
+let flagging = null, flagDraft = '', revTab = 'cambios';
+const reported = id => (reports[id] || {}).estado === 'pendiente';
+/* La corrección de un reporte se aplica encima de la pregunta, hasta que pase a su fuente */
+function applyFixes(){
+  for (const [id, r] of Object.entries(reports)){
+    const c = r.parche && (cardById.get(id) || MOCKQ.get(id));
+    if (c) Object.assign(c, r.parche);
+  }
+}
+const flagBtn = id => reported(id) ? '<span class="muted small">⚑ Reportada</span>'
+  : `<button class="flag" data-flag="${id}" aria-label="Reportar un problema" title="Reportar un problema">⚑</button>`;
+const flagBox = id => flagging !== id ? '' : `<div class="flagbox"><textarea id="flagText" rows="3" placeholder="Opcional: qué está mal o cómo debería decir" aria-label="Qué está mal">${esc(flagDraft)}</textarea>
+  <div class="row"><button class="btn primary" data-act="sendFlag">Reportar</button><button class="btn" data-act="cancelFlag">Cancelar</button></div>
+  <p class="muted small">No vuelve a salir hasta que se revise y no cuenta como error.</p></div>`;
+function sendFlag(){
+  const id = flagging, q = id && (cardItem(id) || question(id));
+  if (!q) return;
+  const a = q.a || q.area, old = reports[id] || {}, kept = old.parche ? {parche:old.parche, slide_pendiente:old.slide_pendiente} : {};
+  reports[id] = Object.assign(kept, {at:new Date().toISOString(), date:todayStr(), texto:flagDraft.trim(), estado:'pendiente', a, lm:q.lm, q:q.q, o:q.o || q.opts, c:q.c === undefined ? q.ans : q.c});
+  persist('reportes');
+  flagging = null; flagDraft = ''; answered = null;
+  const d = cardState.day, failed = !!d && d.again.includes(id);
+  if (failed){                      // ya contada como fallada hoy: se descuenta
+    d.again = d.again.filter(x => x !== id); d.seen--; d.total--;
+    const acc = (cardState.acc[a] || [0, 0]).slice(); acc[1] = Math.max(0, acc[1] - 1); cardState.acc[a] = acc;
+  } else if (d && d.queue.includes(id)){ d.queue = d.queue.filter(x => x !== id); d.total--; }
+  if (failed || (practice.hist[id] || {}).last === 0){
+    delete practice.hist[id]; delete practice.why[id]; delete cardState.s[id]; persist('practice');
+  }
+  if (d && !d.queue.length && !d.again.length && d.total > 0) cardsDone(todayStr());
+  persist('cards');
+  if (run && !run.over){
+    const i = run.ids.indexOf(id);
+    if (i >= 0){ run.ids.splice(i, 1); run.ans.splice(i, 1); run.i = Math.min(run.i, run.ids.length - 1); }
+    if (!run.ids.length){ stopClock(); run = null; }
+  }
+  toast('Reportada: no vuelve a salir hasta que se revise.');
+  render();
+}
+function unflag(id){
+  const r = reports[id];
+  if (!r) return;
+  if (r.parche) r.estado = 'corregida'; else delete reports[id];
+  persist('reportes'); render();
+}
+
 /* ---------- tarjetas (20 al día) ---------- */
 const INTERVALS = [3, 7, 14, 30], MOCK_DAYS = ['2027-01-30', '2027-02-06', '2027-02-13', '2027-02-20'];
 const unlocked = c => !!done[`${c.a}-lm${c.lm}-p`];   // solo lo que ya estudió: la Practice de ese LM
@@ -46,25 +93,27 @@ function cardItem(id){
 const lmKey = c => `${c.a}-lm${c.lm}`;
 /* Lo estudiado en los últimos 4 días (por el día en que marcaste su Practice) */
 const recentLms = today => new Set(ALL.filter(t => PRACTICE_K.test(t.k) && done[t.k] && ((log[t.k] && log[t.k].day) || t.date) >= shift(today, -4)).map(t => t.k.slice(0, -2)));
-/* Hasta 20: 5 de lo reciente, 4 errores de mock nuevos, lo vencido y lo nuevo; máximo 4 del mismo LM y la mitad de mocks */
+/* Hasta 20: 5 de lo reciente, 4 errores de mock nuevos, lo vencido y lo nuevo; al menos 8 nuevas; máximo 4 del mismo LM y la mitad de mocks */
 function buildSession(today){
   if (today === '2027-02-23') return [];
   const size = MOCK_DAYS.includes(today) ? 10 : 20, st = cardState.s;
   const order = (x, y) => (st[y.id].f || 0) - (st[x.id].f || 0) || st[x.id].due.localeCompare(st[y.id].due);
   const fromMocks = Object.keys(st).filter(id => MOCKQ.has(id) && mockDone(MOCKQ.get(id).area)).map(cardItem);
-  const due = [...CARDS.filter(c => st[c.id]), ...fromMocks].filter(c => st[c.id].due <= today).sort(order);   // incluye los errores de «Por tema»
+  const due = [...CARDS.filter(c => st[c.id]), ...fromMocks].filter(c => !reported(c.id) && st[c.id].due <= today).sort(order);   // incluye los errores de «Por tema»
   const skipNew = cardState.last && cardState.last.date === shift(today, -1) && cardState.last.acc < 0.5;
   const weak = new Set(Object.keys(log).filter(k => /-lm\d+-p$/.test(k) && log[k].score < 70));
   const hot = c => weak.has(`${lmKey(c)}-p`) || (c.a === 'q' && (c.lm === 10 || c.lm === 6));
   const rank = c => (weak.has(`${lmKey(c)}-p`) ? 200 : hot(c) ? 100 : 0) + WEIGHT[c.a] + Math.random() * 14;
-  const fresh = skipNew ? [] : CARDS.filter(c => unlocked(c) && !st[c.id]).map(c => [rank(c), c]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
+  const fresh = skipNew ? [] : CARDS.filter(c => unlocked(c) && !st[c.id] && !reported(c.id)).map(c => [rank(c), c]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
   const flojo = q => new Map(weakLms(q.area)).get(q.lm);
   const errors = errorIds().filter(id => MOCKQ.has(id) && !st[id])      // errores de mock que aún no son tarjeta, primero los LM flojos
     .map(id => { const p = flojo(MOCKQ.get(id)); return [(p === undefined ? 100 : p) + Math.random(), cardItem(id)]; }).sort((x, y) => x[0] - y[0]).map(x => x[1]);
   const picked = [], perLm = {};
-  let nMock = 0;
+  let nMock = 0, nOld = 0;
+  const nuevas = new Set(fresh), reserve = Math.min(fresh.length, Math.round(size * .4));   // 8 de 20 son para lo nunca visto
   const add = (c, cap = 4) => {
     if (picked.length >= size || picked.includes(c) || (perLm[lmKey(c)] || 0) >= cap || (MOCKQ.has(c.id) && nMock >= size / 2)) return false;
+    if (!nuevas.has(c)){ if (nOld >= size - reserve) return false; nOld++; }
     if (MOCKQ.has(c.id)) nMock++;
     perLm[lmKey(c)] = (perLm[lmKey(c)] || 0) + 1; picked.push(c);
     return true;
@@ -96,13 +145,23 @@ function startDay(){
 }
 function currentCard(){
   const d = cardState.day;
-  while (d.queue.length && !cardItem(d.queue[0])) d.queue.shift();
-  while (d.again.length && !cardItem(d.again[0])) d.again.shift();
+  while (d.queue.length && (!cardItem(d.queue[0]) || reported(d.queue[0]))){ d.queue.shift(); d.total--; }
+  while (d.again.length && (!cardItem(d.again[0]) || reported(d.again[0]))) d.again.shift();
   if (d.queue.length) return {c:cardItem(d.queue[0]), repeat:false};
   if (d.again.length) return {c:cardItem(d.again[0]), repeat:true};
   return null;
 }
+/* La ronda del día solo se arma con el avance recién bajado; si no, repetiría lo contestado en otro dispositivo */
+function waitingForSync(){
+  const d = cardState.day;
+  if (d && d.date === todayStr() && d.queue.length + d.again.length + d.seen > 0) return false;
+  if (Date.now() - store.pulledAt < 120000) return false;
+  if (!store.waiting){ store.waiting = true; sync(); }
+  return true;
+}
 function cardsView(){
+  if (waitingForSync()) return `<div class="card"><p class="stem">⏳ Esperando conexión…</p>
+    <p class="muted">Primero bajo tu avance de GitHub y después armo las tarjetas de hoy.</p><button class="btn" data-act="retrySync">Reintentar</button></div>`;
   startDay();
   const d = cardState.day, cur = currentCard(), today = todayStr();
   if (!cur) return `<div class="card">${d.seen
@@ -121,7 +180,12 @@ function cardsView(){
     if (shown){ body += `<div class="exp">${money(c.e)}</div>`; actions = grades([['knew', 'La sabía'], ['guess', 'Adiviné'], ['wrong', 'No la sabía']]); }
     else actions = '<button class="btn primary" data-opt="0">Ver respuesta</button>';
   }
-  return `<div class="card play"><p class="muted small">${esc(AREA_BY_K[c.a].short)}${c.lm ? ' · LM' + c.lm : ''} · ${cur.repeat ? 'otra vez' : (d.seen + 1) + ' de ' + d.total}</p>${body}<div class="dock">${actions}</div></div>`;
+  return `<div class="card play"><div class="qtop"><p class="muted small">${esc(AREA_BY_K[c.a].short)}${c.lm ? ' · LM' + c.lm : ''} · ${cur.repeat ? 'otra vez' : (d.seen + 1) + ' de ' + d.total}</p>${flagBtn(c.id)}</div>${flagBox(c.id)}${body}<div class="dock">${actions}</div></div>`;
+}
+function cardsDone(today){
+  const d = cardState.day;
+  cardState.last = {date:today, acc:d.right / d.total};
+  ALL.filter(t => t.date === today && !done[t.k] && actionFor(t) && actionFor(t).type === 'cards').forEach(t => setCompleted(t.k, true));
 }
 function grade(g){
   const d = cardState.day, cur = currentCard();
@@ -141,17 +205,14 @@ function grade(g){
     cardState.s[c.id] = e; cardState.acc[c.a] = acc;
   }
   answered = null;
-  if (!d.queue.length && !d.again.length && d.total){
-    cardState.last = {date:today, acc:d.right / d.total};
-    ALL.filter(t => t.date === today && !done[t.k] && actionFor(t) && actionFor(t).type === 'cards').forEach(t => setCompleted(t.k, true));
-  }
+  if (!d.queue.length && !d.again.length && d.total) cardsDone(today);
   persist('cards'); render();
 }
 
 /* ---------- errores ---------- */
 function errorIds(){
   const ids = new Set(Object.entries(practice.hist).filter(([, h]) => h.last === 0).map(([id]) => id));
-  return [...ids].filter(showable);
+  return [...ids].filter(id => showable(id) && !reported(id));
 }
 function record(q, choice){
   const h = Object.assign({n:0, ok:0}, practice.hist[q.id]);
@@ -280,7 +341,7 @@ function startRetry(ids, title, page){
 /* Errores de un resultado que se pueden volver a mostrar */
 const retryIds = x => x.wrong.filter(showable);
 
-function topicPool(areas, lm){ return CARDS.filter(c => c.t === 'm' && areas.includes(c.a) && (!lm || c.lm === lm)); }
+function topicPool(areas, lm){ return CARDS.filter(c => c.t === 'm' && areas.includes(c.a) && (!lm || c.lm === lm) && !reported(c.id)); }
 const mixPool = () => topicPool(AREA_KEYS, 0).filter(unlocked);   // todo lo que ya estudiaste, revuelto
 const conceptOf = label => Number((label.match(/^Exercise (\d+)/) || [])[1]) || 0;
 /* 5 ejercicios antes de estudiar un LM, repartidos entre sus conceptos */
@@ -468,7 +529,7 @@ function renderRun(){
     <div class="qhead"><b>${esc(run.title)}</b><span id="clock" class="clock">⏱ ${clockText(run.limit ? Math.max(0, run.left) : run.elapsed)}</span>
       ${run.kind === 'mock' && !study ? `<button class="btn" data-act="pause">${run.paused ? '▶ Seguir' : '⏸ Pausa'}</button>` : ''}
       <button class="btn" data-act="end">Terminar</button></div>
-    <p class="muted small">Question ${run.i + 1} of ${run.ids.length}${run.mode === 'examen' ? '' : ` · ${esc(AREA_BY_K[q.area].short)}${q.lm ? ` · LM${q.lm} ${esc(lmName(q.area, q.lm))}` : ''}${q.los ? ' · ' + esc(q.los) : ''}`}</p>
+    <div class="qtop"><p class="muted small">Question ${run.i + 1} of ${run.ids.length}${run.mode === 'examen' ? '' : ` · ${esc(AREA_BY_K[q.area].short)}${q.lm ? ` · LM${q.lm} ${esc(lmName(q.area, q.lm))}` : ''}${q.los ? ' · ' + esc(q.los) : ''}`}</p>${['tema', 'errores'].includes(run.kind) ? flagBtn(q.id) : ''}</div>${flagBox(q.id)}
     <div class="meter"><i style="width:${100 * answeredN / run.ids.length}%"></i></div>
     ${run.paused ? '<p class="stem">En pausa. Las preguntas se muestran al seguir.</p>' : `
     <div class="stem">${money(q.q)}</div>
@@ -542,6 +603,36 @@ function pagePractice(){
   <div class="seg">${tabs.map(([k, l]) => `<button class="${pr.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div>
   ${pr.tab === 'tema' ? topicView() : cardsView()}`;
 }
+/* ---------- Revisión: lo que cambió la validación y lo que tú reportaste ---------- */
+const CHANGE = {corregida:['corregida', 'corregidas'], reescrita:['reescrita', 'reescritas'], recortada:['recortada', 'recortadas']};
+const REPORT_STATE = {pendiente:'⏳ Pendiente', corregida:'✅ Corregida', sin_cambio:'👌 Revisada: está bien'};
+function changesView(){
+  const list = (window.REV_DATA && window.REV_DATA.cambios) || [];
+  if (!list.length) return '<div class="card"><p class="muted">Todavía no hay cambios de la validación.</p></div>';
+  return AREA_KEYS.filter(a => list.some(x => x.a === a)).map(a => {
+    const mine = list.filter(x => x.a === a);
+    const count = Object.entries(CHANGE).map(([k, [one, many]]) => { const n = mine.filter(x => x.tipo === k).length; return n ? `${n} ${n === 1 ? one : many}` : ''; }).filter(Boolean).join(' · ');
+    return `<div class="card"><details id="rev-${a}"><summary>${esc(AREA_BY_K[a].short)} · ${count}</summary>${mine.map(x => `<div class="change">
+      <p class="muted small">LM${x.lm} · ${CHANGE[x.tipo] ? CHANGE[x.tipo][0] : esc(x.tipo)}${x.fecha ? ' · ' + esc(x.fecha) : ''}</p>
+      ${x.antes ? `<div class="xb xw"><b class="xt">Antes</b><p>${money(x.antes)}</p></div>` : ''}${x.despues ? `<div class="xb xf"><b class="xt">Después</b><p>${money(x.despues)}</p></div>` : ''}
+      <p class="small">${money(x.motivo || '')}</p></div>`).join('')}</details></div>`;
+  }).join('');
+}
+function reportsView(){
+  const list = Object.entries(reports).sort((x, y) => String(y[1].at).localeCompare(String(x[1].at)));
+  if (!list.length) return '<div class="card"><p class="muted">No has reportado preguntas. Usa ⚑ arriba de una pregunta.</p></div>';
+  return list.map(([id, r]) => `<div class="card"><p class="muted small">${esc(AREA_BY_K[r.a].short)}${r.lm ? ' · LM' + r.lm : ''} · ${esc(r.date)} · ${REPORT_STATE[r.estado] || esc(r.estado)}</p>
+    <div class="stem">${money(r.q)}</div>${r.texto ? `<p class="small">Tú escribiste: ${esc(r.texto)}</p>` : ''}${r.respuesta ? `<div class="exp">${money(r.respuesta)}</div>` : ''}
+    ${r.slide_pendiente ? '<p class="muted small">La slide se corrige en la próxima sesión en tu computadora.</p>' : ''}
+    ${r.estado === 'pendiente' ? `<button class="btn" data-unflag="${id}">Retirar reporte</button>` : ''}</div>`).join('');
+}
+function pageReview(){
+  const tabs = [['cambios', 'Cambios de la validación'], ['reportes', 'Mis reportes']];
+  return `<div class="row"><button class="btn" data-go="avance">← Avance</button></div>
+  <div class="seg">${tabs.map(([k, l]) => `<button class="${revTab === k ? 'on' : ''}" data-rev="${k}">${l}</button>`).join('')}</div>
+  ${revTab === 'cambios' ? changesView() : reportsView()}`;
+}
+
 /* Historial de los HTML de mock: {cfa:'hist', code:'01', hist:{id:{n, ok, last}}} */
 function importHistory(text){
   let v;
@@ -557,6 +648,7 @@ function importHistory(text){
 }
 
 const PRACTICE_ACTS = {
+  sendFlag, cancelFlag:() => { flagging = null; flagDraft = ''; render(); }, retrySync:() => sync(),
   topic:() => pr.area === 'mix' ? startTopic(AREA_KEYS, pr.n, 0, undefined, mixPool()) : startTopic([pr.area], pr.n, pr.lm), ritmo:() => startRitmo(), errors:() => startErrors(),
   prev:() => { run.i--; keepExam(); render(); }, next:() => { run.i++; keepExam(); render(); },
   end:() => finish('ask'), grade:() => finish('grade'), keep:() => { run.asking = false; render(); }, save:saveForLater,
@@ -569,6 +661,9 @@ const PRACTICE_ACTS = {
 };
 function onPracticeClick(d){
   if (d.act && PRACTICE_ACTS[d.act]) PRACTICE_ACTS[d.act]();
+  else if (d.flag){ flagging = flagging === d.flag ? null : d.flag; flagDraft = ''; render(); }
+  else if (d.unflag) unflag(d.unflag);
+  else if (d.rev){ revTab = d.rev; render(); }
   else if (d.tab){ pr.tab = d.tab; render(); }
   else if (d.opt !== undefined){ answered.choice = Number(d.opt); render(); }
   else if (d.grade) grade(d.grade);

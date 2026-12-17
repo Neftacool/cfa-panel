@@ -295,3 +295,7 @@ body.calc-open .topbar,body.calc-open .tabbar,body.calc-open #float{display:none
 .xd summary{cursor:pointer;font-weight:700;color:var(--muted)}
 .xd p{margin:4px 0}
 .xd .keys{margin-top:6px}
+.qtop{display:flex;align-items:flex-start;justify-content:space-between;gap:8px} .qtop p{margin:0;min-width:0}
+.flag{flex:0 0 auto;border:1px solid var(--line);background:var(--surface);border-radius:9px;min-width:36px;min-height:32px;margin:-6px -4px 0 0;color:var(--muted);font-size:15px}
+.flagbox{margin:8px 0 14px} .flagbox p{margin:6px 0 0} .flagbox textarea{width:100%;box-sizing:border-box}
+.change{border-top:1px solid var(--line);padding:8px 0}
