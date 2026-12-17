@@ -113,9 +113,9 @@ function cardsView(){
   const shown = answered.choice !== null;
   const grades = (list) => list.map(([g, l]) => `<button class="btn ${list.length > 1 ? '' : 'primary'}" data-grade="${g}">${l}</button>`).join('');   // las tres pesan igual
   let body, actions = '';
-  if (c.t === 'm'){
-    body = `<div class="stem">${money(c.q)}</div>${c.o.map((o, i) => `<button class="opt ${!shown ? '' : i === c.c ? 'good' : i === answered.choice ? 'bad' : ''}" data-opt="${i}" ${shown ? 'disabled' : ''}><b>${LETTERS[i]}</b><span>${money(o)}</span></button>`).join('')}`;
-    if (shown){ body += explain({x:c.x, correct:c.c, chosen:answered.choice, old:c.e, calc:c.calc, head:false}) + (answered.choice !== c.c ? whyRow(c.id) : ''); actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
+  if (c.o){   // ejercicios, trampas y fórmulas: siempre con A, B y C
+    body = `${c.t === 'f' ? `<p class="muted small">${esc(c.h)}</p>` : ''}<div class="stem">${money(c.q)}</div>${c.o.map((o, i) => `<button class="opt ${!shown ? '' : i === c.c ? 'good' : i === answered.choice ? 'bad' : ''}" data-opt="${i}" ${shown ? 'disabled' : ''}><b>${LETTERS[i]}</b><span>${money(o)}</span></button>`).join('')}`;
+    if (shown){ body += (c.t === 'f' ? `<div class="exp">${money(c.e)}</div>` : explain({x:c.x, correct:c.c, chosen:answered.choice, old:c.e, calc:c.calc, head:false})) + (answered.choice !== c.c ? whyRow(c.id) : ''); actions = grades(answered.choice === c.c ? [['knew', 'La sabía'], ['guess', 'Adiviné']] : [['wrong', 'Continuar']]); }
   } else {
     body = `<p class="muted small">${esc(c.h)}</p><div class="stem">${money(c.q)}</div>`;
     if (shown){ body += `<div class="exp">${money(c.e)}</div>`; actions = grades([['knew', 'La sabía'], ['guess', 'Adiviné'], ['wrong', 'No la sabía']]); }

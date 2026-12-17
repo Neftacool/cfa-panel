@@ -64,6 +64,7 @@ test('tarjetas: cada una se entiende sola y pertenece a un LM del plan', () => {
   for (const c of cards){
     assert(tasks.has(`${c.a}-lm${c.lm}-p`), `${c.id}: sin Practice de LM${c.lm}`);
     const words = c.q.replace(/<[^>]+>/g, ' ').replace(/\$[^$]*\$/g, ' ').trim().split(/\s+/);
+    assert(c.o && c.o.length === 3 && new Set(c.o).size === 3 && c.c >= 0 && c.c < 3, `${c.id}: sin sus tres opciones`);
     if (c.t === 'f') assert(words.length >= 3, `${c.id}: solo trae una etiqueta: ${c.q}`);
     const key = c.q + (c.o || []).join('|');
     assert(!seen.has(key), `${c.id}: pregunta repetida`); seen.add(key);
